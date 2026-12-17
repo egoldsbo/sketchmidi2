@@ -12,7 +12,10 @@ import path from 'path';
 import { app, session, BrowserWindow, ipcMain, dialog, netLog } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
-import easymidi from 'easymidi';
+import * as easymidi from 'easymidi';
+import openOutput from './utils/midiOutput';
+
+const smokeTest = process.env.SKETCHMIDI_SMOKE === '1';
 import MenuBuilder from './menu';
 import fs from 'fs';
 import { PLAYING_MODE, TRACK_MODE } from './constants/modes';
@@ -131,15 +134,28 @@ const createWindow = async () => {
         process.env.ERB_SECURE !== 'true'
         ? {
           nodeIntegration: true,
+          contextIsolation: false,
         }
         : {
+          sandbox: false,
           preload: path.join(__dirname, 'dist/renderer.prod.js'),
         },
   });
 
 
 
-  mainWindow.loadURL(`file://${__dirname}/app.html`);
+  if (smokeTest) {
+    const contents = mainWindow.webContents;
+    contents.once('did-fail-load', () => app.exit(1));
+    contents.once('render-process-gone', () => app.exit(1));
+    contents.once('did-finish-load', async () => {
+      const rendered = await contents.executeJavaScript(
+        "document.querySelectorAll('#root *').length > 50 && document.styleSheets.length > 0"
+      );
+      app.exit(rendered ? 0 : 1);
+    });
+  }
+  mainWindow.loadFile(path.join(__dirname, 'app.html'));
 
   mainWindow.on('close', function (e) {
      if (!stateIsSaved) {
@@ -156,7 +172,7 @@ const createWindow = async () => {
 
     for (var i = 0; i < 16; i++) {
       for (var j = 0; j < 127; j++) {
-        output.send('noteoff', {
+        output?.send('noteoff', {
           note: j,
           velocity: 0,
           channel: i,
@@ -244,7 +260,7 @@ const createWindow = async () => {
 
         // console.log(realCol, newMeasure);
         if (((((previousNote && (note === 0 || note === 1)) || newMeasure)) || (previousNote === 3 || previousNote === 1) && note === 4) && note_map[channel][previousMidiNote]) {
-          output.send('noteoff', {
+          output?.send('noteoff', {
             note: previousMidiNote,
             velocity: 0,
             channel,
@@ -261,7 +277,7 @@ const createWindow = async () => {
         if ((note === 1 || note === 4) && !note_map[channel][midiNote]) {
           let rand = Math.random() * 100;
           if (rand < randomThreshold) {
-            output.send('noteon', {
+            output?.send('noteon', {
               note: midiNote,
               velocity: 127,
               channel,
@@ -284,7 +300,7 @@ const createWindow = async () => {
 
     midiClockTicks++;
     if(midiclock==true){
-    output.send('clock');
+    output?.send('clock');
 
     }
     midiClockTicks = midiClockTicks % 6;
@@ -359,33 +375,15 @@ const createWindow = async () => {
   //tracks[1].sections[A].patterns[2].cell[0][0]
   swinger = new Swinger(midiTimerCallback, START_TEMPO, 0);
 
-  const outputName = 'SketchMIDI'.toLowerCase();
-
   let output;
-
-  var deviceNotFound = true;
-
-
-
-    let allOutputs = easymidi.getOutputs();
-    allOutputs.some((name) => {
-      let deviceName = name.toLowerCase();
-      if (deviceName.indexOf(outputName) > -1) {
-
-        deviceNotFound = false;
-        console.log("We have found our device");
-        return (output = new easymidi.Output(name));
-
-      }
-    });
-    if (deviceNotFound == true){
-    output = new easymidi.Output(outputName, true);
-    deviceNotFound = false;
-    console.log("We created a port named",outputName);
+  try {
+    output = openOutput(easymidi, process.platform);
+  } catch (error) {
+    console.error('Unable to open SketchMIDI output', error);
+    if (smokeTest && process.platform === 'win32') throw error;
   }
 
-  if (deviceNotFound == true) {
-    console.log("No Device found");
+  if (!output && !smokeTest) {
     dialog.showMessageBox(mainWindow, {
       type: 'error',
       title: 'No MIDI Device Found',
@@ -403,14 +401,14 @@ const createWindow = async () => {
   ipcMain.on('play', () => {
     counter = 0;
     if(midiclock==true){
-    output.send('start');}
+    output?.send('start');}
     swinger.start();
   });
 
   ipcMain.on('stop', () => {
     counter = 0;
     if(midiclock==true){
-    output.send('stop');}
+    output?.send('stop');}
     midiClockTicks = -1;
     swinger.stop();
   });
@@ -427,7 +425,7 @@ const createWindow = async () => {
   ipcMain.on('midihang', (evt, { trackz }) => {
 var notestooff=trackz.playingnotes;
   for(var i=0;i<notestooff.length;i++){
-     output.send('noteoff', {
+     output?.send('noteoff', {
       note: notestooff[i],
       velocity: 0,
       channel: trackz.channel,
@@ -445,7 +443,7 @@ var notestooff=trackz.playingnotes;
     if(transindex==currenttrans){
     var notestooff=trackz.playingnotes;
       for(var i=0;i<notestooff.length;i++){
-         output.send('noteoff', {
+         output?.send('noteoff', {
           note: notestooff[i],
           velocity: 0,
           channel: trackz.channel,
@@ -531,7 +529,7 @@ var notestooff=trackz.playingnotes;
           currentTrack.playingnotes.splice(index, 1);
 
 
-          output.send('noteoff', {
+          output?.send('noteoff', {
             note: midiNote,
             velocity: 0,
             channel,
@@ -611,7 +609,7 @@ var notestooff=trackz.playingnotes;
     note_map.forEach((channel, c) => {
       channel.forEach((note, n) => {
         if (note) {
-          output.send('noteoff', {
+          output?.send('noteoff', {
             note: n,
             velocity: 0,
             channel: c,
@@ -622,7 +620,7 @@ var notestooff=trackz.playingnotes;
       });
     });
     tracks.forEach((track) => {
-      output.send('cc', {
+      output?.send('cc', {
         controller: 123,
         value: 0,
         channel: track.channel,
@@ -711,7 +709,7 @@ var notestooff=trackz.playingnotes;
 
   // Remove this if your app does not use auto updates
   // eslint-disable-next-line
-  new AppUpdater();
+  if (!smokeTest) new AppUpdater();
 };
 
 /**

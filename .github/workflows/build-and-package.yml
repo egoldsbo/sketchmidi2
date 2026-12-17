@@ -1,36 +1,38 @@
-name: Build and Package Electron App
+name: Windows installer
 
-on: [push]
+on:
+  push:
+    branches: [build-repair, master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v2
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v1
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: '12.16.3'
-
-      - name: Set up Yarn
+          node-version: 24
+      - run: corepack enable
+      - run: yarn install --frozen-lockfile
+      - run: yarn test
+      - run: yarn package-win
+      - name: Install and launch SketchMIDI
+        shell: pwsh
         run: |
-          yarn set version 1.22.5
-          yarn --version
-
-      - name: Set up Python
-        uses: actions/setup-python@v2
+          $installer = Get-Item releases/SketchMIDI.Setup.*.exe
+          $target = Join-Path $env:RUNNER_TEMP SketchMIDI
+          $process = Start-Process $installer.FullName -ArgumentList "/S /D=$target" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Installer failed with exit code $($process.ExitCode)" }
+          node test/smoke.cjs "$target/SketchMIDI.exe"
+      - uses: actions/upload-artifact@v6
         with:
-          python-version: '2.7.8'
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build and Package for Windows
-        run: npm run package-win
-
-      - name: Upload Windows Artifact
-        uses: actions/upload-artifact@v2
-        with:
-          name: windows-app
-          path: ./releases/*.exe
+          name: SketchMIDI-Windows-x64
+          path: releases/SketchMIDI.Setup.*.exe
+          if-no-files-found: error
