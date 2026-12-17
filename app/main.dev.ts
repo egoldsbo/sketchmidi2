@@ -209,7 +209,7 @@ const createWindow = async () => {
     output = openOutput(easymidi, process.platform);
   } catch (error) {
     console.error('Unable to open SketchMIDI output', error);
-    if (smokeTest && process.platform === 'win32') throw error;
+    if (smokeTest && process.platform !== 'linux') throw error;
   }
 
   if (!output && !smokeTest) {

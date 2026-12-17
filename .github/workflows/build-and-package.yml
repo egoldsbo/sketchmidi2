@@ -1,4 +1,4 @@
-name: Windows installer
+name: Windows and macOS installers
 
 on:
   push:
@@ -36,4 +36,42 @@ jobs:
         with:
           name: SketchMIDI-Windows-x64
           path: releases/SketchMIDI.Setup.*.exe
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: yarn install --frozen-lockfile
+      - run: yarn test
+      - run: yarn package-mac --${{ matrix.arch }}
+      - run: yarn test-editor
+      - name: Verify disk image and launch installed app
+        run: |
+          mount="$RUNNER_TEMP/SketchMIDI-volume"
+          target="$RUNNER_TEMP/SketchMIDI.app"
+          hdiutil verify releases/*.dmg
+          hdiutil attach -nobrowse -mountpoint "$mount" releases/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/SketchMIDI.app" "$target"
+          executable="$target/Contents/MacOS/SketchMIDI"
+          test "$(lipo -archs "$executable")" = "$(uname -m)"
+          node test/smoke.cjs "$executable"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SketchMIDI-macOS-${{ matrix.arch }}
+          path: releases/*.dmg
           if-no-files-found: error

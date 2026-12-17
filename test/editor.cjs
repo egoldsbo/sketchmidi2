@@ -206,7 +206,7 @@ app.once('browser-window-created', (_, window) => {
     console.log('Passed 40 edits at 360 BPM, 10 tracks, no full-song updates or hanging notes');
     const key = (code, shift = false) => js(`document.dispatchEvent(new KeyboardEvent(
       'keydown', { bubbles: true, keyCode: ${code}, which: ${code},
-      ctrlKey: ${code !== 46}, shiftKey: ${shift} }))`);
+      ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: ${code !== 46}, shiftKey: ${shift} }))`);
     const save = async () => {
       await icon('cog');
       await button('Save');

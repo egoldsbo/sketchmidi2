@@ -24,7 +24,7 @@
     "package": "yarn build && electron-builder build --publish never",
     "package-all": "yarn build && electron-builder build -mwl",
     "package-ci": "yarn package-win",
-    "package-mac": "yarn build && electron-builder build --mac",
+    "package-mac": "yarn build && electron-builder build --mac dmg --publish never",
     "package-linux": "yarn build && electron-builder build --linux",
     "package-win": "yarn build && electron-builder build --win --x64 --publish never",
     "postinstall": "yarn --cwd app install --frozen-lockfile",
