@@ -63,3 +63,14 @@ test('saving and reopening a song preserves the tracks and current file path', (
   assert.deepEqual(reopened.tracks, state.tracks);
   assert.equal(reopened.filePath, 'copy.json');
 });
+
+test('active notes survive IPC state updates and reset when reopening a song', () => {
+  const { editorReducer } = require('../app/redux/reducers/tracks');
+  const { changePlayingNotes, loadTracks, saveTracks } = require('../app/redux/actions');
+  const saved = editorReducer(undefined, saveTracks('song.json'));
+  const playing = editorReducer(saved, changePlayingNotes(saved.tracks[0].name, [60, 64]));
+  assert.deepEqual(playing.tracks[0].playingnotes, [60, 64]);
+  assert.equal(playing.changesWereSaved, true);
+  const reopened = editorReducer(saved, loadTracks({ state: playing, filePath: 'song.json' }));
+  assert.deepEqual(reopened.tracks[0].playingnotes, []);
+});

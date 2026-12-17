@@ -144,22 +144,32 @@ const createWindow = async () => {
 
 
 
+  let tickObserved = false;
   if (smokeTest) {
+    process.on('uncaughtException', error => {
+      console.error(error);
+      app.exit(1);
+    });
+    process.on('unhandledRejection', error => {
+      console.error(error);
+      app.exit(1);
+    });
     const contents = mainWindow.webContents;
     contents.once('did-fail-load', () => app.exit(1));
     contents.once('render-process-gone', () => app.exit(1));
     contents.once('did-finish-load', async () => {
       const rendered = await contents.executeJavaScript(
-        `(() => {
+        `(async () => {
           const control = icon => document.querySelector('#root [data-icon="' + icon + '"]')?.closest('button');
           if (!document.styleSheets.length || !control('play')) return false;
           control('play').click();
+          await new Promise(resolve => setTimeout(resolve, 500));
           if (!control('stop')) return false;
           control('stop').click();
           return Boolean(control('play'));
         })()`
       );
-      app.exit(rendered ? 0 : 1);
+      app.exit(rendered && tickObserved && !swinger.isPlaying ? 0 : 1);
     });
   }
   mainWindow.loadFile(path.join(__dirname, 'app.html'));
@@ -313,6 +323,7 @@ const createWindow = async () => {
     midiClockTicks = midiClockTicks % 6;
     if (midiClockTicks == 0) {
 
+      tickObserved = true;
       const col = counter;
       mainWindow.webContents.send('tick', { col: counter });
 
@@ -429,44 +440,23 @@ const createWindow = async () => {
 
 
 
-  ipcMain.on('midihang', (evt, { trackz }) => {
-var notestooff=trackz.playingnotes;
-  for(var i=0;i<notestooff.length;i++){
-     output?.send('noteoff', {
-      note: notestooff[i],
-      velocity: 0,
-      channel: trackz.channel,
-  });
-  let index = trackz.playingnotes.indexOf(notestooff[i]);
-  if (index !== -1) {
-    trackz.playingnotes.splice(index, 1);
-}
-  }
-  console.log('midihang',trackz.playingnotes)
-  mainWindow.webContents.send('savePlayingNotes', { trackName:trackz.name, playingnotes:trackz.playingnotes});
-  });
-
-  Main.on('midihangtrans', (evt, { trackz,transindex }) => {
-    if(transindex==currenttrans){
-    var notestooff=trackz.playingnotes;
-      for(var i=0;i<notestooff.length;i++){
-         output?.send('noteoff', {
-          note: notestooff[i],
-          velocity: 0,
-          channel: trackz.channel,
-      });
-      let index = trackz.playingnotes.indexOf(notestooff[i]);
-      if (index !== -1) {
-        trackz.playingnotes.splice(index, 1);
+  const releaseTrackNotes = track => {
+    for (const note of track.playingnotes || []) {
+      output?.send('noteoff', { note, velocity: 0, channel: track.channel });
+      note_map[track.channel][note] = false;
     }
-      }
-      console.log('midihangtrans',trackz.playingnotes)
-      mainWindow.webContents.send('savePlayingNotes', { trackName:trackz.name, playingnotes:trackz.playingnotes});
-    }
+    mainWindow.webContents.send('savePlayingNotes', {
+      trackName: track.name,
+      playingnotes: [],
+    });
+  };
+
+  ipcMain.on('midihang', (evt, { trackz }) => releaseTrackNotes(trackz));
+  ipcMain.on('midihangtrans', (evt, { trackz, transindex }) => {
+    if (transindex == currenttrans) releaseTrackNotes(trackz);
   });
 
-
-      ipcMain.on('tempoChange', (evt, { tempo }) => {
+  ipcMain.on('tempoChange', (evt, { tempo }) => {
     newtempo = tempo;
     console.log("tempo",newtempo);
   });

@@ -218,6 +218,7 @@ export function editorReducer(state = initialTrackReducer, action: any) {
     case LOAD_TRACKS:
       return {
         ...action.editorState,
+        tracks: action.editorState.tracks.map(track => ({ ...track, playingnotes: [] })),
         filePath: action.filePath,
         changesWereSaved: true,
       };
@@ -357,9 +358,9 @@ export function editorReducer(state = initialTrackReducer, action: any) {
           if (track.name !== action.payload.trackName) {
               return track;
           }
-          return { ...track, playingnotes: action.payload.playingnotes };
+          return { ...track, playingnotes: action.payload.playingNotes };
       });
-      return { ...state, tracks: updatedTracks, changesWereSaved: false };
+      return { ...state, tracks: updatedTracks };
 
     case CHANGE_ROWS:
       updatedTracks = state.tracks.map((track, i) => {

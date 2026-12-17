@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: [build-repair, master]
+    branches: [master]
   pull_request:
     branches: [master]
   workflow_dispatch:
