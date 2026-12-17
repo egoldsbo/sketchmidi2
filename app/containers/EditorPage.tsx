@@ -270,17 +270,18 @@ export default function EditorPage() {
     setNotesToCopy(currentTrack.patterns[currentPattern]);
     setCopyType('pattern');
     setIsPasting(true);
-  }, [currentTrack]);
+  }, [currentTrack, currentPattern]);
 
   const onCopyShortcut = useCallback(() => {
     setSectionToCopy(currentTrack.currentSection);
     setNotesToCopy(currentTrack.patterns[currentPattern]);
     setCopyType('section');
     setIsPasting(true);
-  }, [currentTrack]);
+  }, [currentTrack, currentPattern]);
 
   const onPasteShortcut = useCallback(() => {
 
+    if (!notesToCopy) return;
     if (copyType === 'pattern') {
       dispatch(overwriteTrackPattern(notesToCopy, currentPattern));
     } else {
@@ -293,7 +294,7 @@ export default function EditorPage() {
     }
 
     setIsPasting(false);
-  }, [sectionToCopy, currentTrack]);
+  }, [sectionToCopy, currentTrack, currentPattern, notesToCopy, copyType]);
 
   const onShiftDelShortcut = useCallback(() => {
     clearSection();
@@ -347,7 +348,7 @@ export default function EditorPage() {
     Mousetrap.bind('mod+0', () => selectTab(9));
 
     return () => {};
-  }, [sectionToCopy, currentTrack]);
+  }, [onCopyShortcut, onCopyPatternShortcut, onPasteShortcut]);
 
   useEffect(() => {
     const saved = (_event, { filePath }) => dispatch(saveTracks(filePath));

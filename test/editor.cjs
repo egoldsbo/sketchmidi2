@@ -204,6 +204,67 @@ app.once('browser-window-created', (_, window) => {
     }
     assert.equal(held.size, 0);
     console.log('Passed 40 edits at 360 BPM, 10 tracks, no full-song updates or hanging notes');
+    const key = (code, shift = false) => js(`document.dispatchEvent(new KeyboardEvent(
+      'keydown', { bubbles: true, keyCode: ${code}, which: ${code},
+      ctrlKey: ${code !== 46}, shiftKey: ${shift} }))`);
+    const save = async () => {
+      await icon('cog');
+      await button('Save');
+      await until(() => editor.changesWereSaved);
+      await icon('cog');
+    };
+    song.tracks.length = 2;
+    const wide = song.tracks[1];
+    wide.rows = 15;
+    wide.mode = 1;
+    for (const pattern of wide.patterns) {
+      for (const section of pattern) {
+        section.columns = 15;
+        section.notes = Array.from({ length: 16 }, () => Array(15).fill(0));
+      }
+    }
+    wide.patterns[0][0].notes[0][0] = 1;
+    wide.patterns[0][0].notes[1][14] = 1;
+    fs.writeFileSync(file, JSON.stringify(song));
+    await icon('cog');
+    await button('Load');
+    await icon('cog');
+    await until(() => editor.tracks.length === 2);
+    const first = () => editor.tracks[0].patterns[0][0].notes;
+    await key(50);
+    await until(() => editor.activeTrack === 1);
+    await key(67);
+    await key(49);
+    await until(() => editor.activeTrack === 0);
+    await save();
+    await key(86);
+    await until(() => !editor.changesWereSaved);
+    assert.equal(first()[0].length, 8);
+    assert.ok(first()[0].every(n => n === 0));
+    assert.equal(first()[1][7], 1);
+    await key(67, true);
+    await js("document.querySelectorAll('button [data-icon=plus]')[4].closest('button').click()");
+    await until(() => editor.currentPattern === 1);
+    await key(86);
+    const pasted = () => editor.tracks[0].patterns[1][0].notes;
+    await until(() => pasted()[1][7] === 1);
+    assert.deepEqual(pasted(), first());
+    await key(50);
+    await until(() => editor.activeTrack === 1);
+    await key(86);
+    await until(() => editor.tracks[1].patterns[1][0].notes[1][14] === 1);
+    await save();
+    const result = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const track of result.tracks) {
+      for (const section of track.patterns[1]) {
+        assert.equal(section.columns, track.rows);
+        assert.ok(section.notes.every(column => column.length === track.rows));
+      }
+    }
+    await key(46);
+    await until(() => !editor.changesWereSaved);
+    assert.equal(editor.tracks[1].patterns[1][0].notes[1][14], 0);
+    console.log('Passed cross-pattern paste, mixed rows and unsaved paste/delete');
     app.exit(0);
   });
 });

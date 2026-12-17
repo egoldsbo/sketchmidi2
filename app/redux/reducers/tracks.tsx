@@ -384,73 +384,36 @@ export function editorReducer(state = initialTrackReducer, action: any) {
       return { ...state, tracks: updatedTracks, changesWereSaved: false };
 
     case OVERWRITE_TRACK_PATTERN:
-      updatedTracks = state.tracks.map((track, i) => {
-        if (i !== state.activeTrack) {
-          return track;
-        }
-
-        updatedPatterns = track.patterns.map((pattern, i) => {
-          if (i !== action.pattern) {
-            return pattern;
-          }
-
-          switch (track.mode) {
-            case TRACK_MODE.MONO:
-              return convertToMono(action.sections);
-            case TRACK_MODE.BEAT:
-              return convertToBeat(action.sections);
-            default:
-              return action.sections;
-          }
-        });
-
-        return { ...track, playingnotes: track.playingnotes,patterns: updatedPatterns, changesWereSaved: false };
-      });
-
-      return { ...state, tracks: updatedTracks };
-
-    case OVERWRITE_TRACK_NOTES:
-      updatedTracks = state.tracks.map((track, i) => {
-        if (i !== state.activeTrack) {
-          return track;
-        }
-
-        updatedPatterns = track.patterns.map((pattern, i) => {
-          if (i !== state.currentPattern) {
-            return pattern;
-          }
-
+    case OVERWRITE_TRACK_NOTES: {
+      const wholePattern = action.type === OVERWRITE_TRACK_PATTERN;
+      const target = wholePattern ? action.pattern : state.currentPattern;
+      updatedTracks = state.tracks.map((track, index) => {
+        if (index !== state.activeTrack) return track;
+        const patterns = track.patterns.map((pattern, p) => {
+          if (p !== target) return pattern;
           return pattern.map((section, i) => {
-            if (i !== action.section) {
-              return section;
-            }
-
-            // console.log(
-            //   track.mode,
-            //   TRACK_MODE.BEAT,
-            //   track.mode === TRACK_MODE.BEAT
-            // );
+            if (!wholePattern && i !== action.section) return section;
+            const source = wholePattern ? action.sections[i] : action.notes;
+            // The lowest pitch is the last row in each column.
+            const notes = source.notes.map(column => {
+              const kept = column.slice(-track.rows);
+              return Array(track.rows - kept.length).fill(0).concat(kept);
+            });
+            const measure = { ...section, columns: track.rows, notes };
             switch (track.mode) {
               case TRACK_MODE.MONO:
-                return {
-                  ...section,
-                  notes: convertNotesToMono(action.notes.notes),
-                };
+                return { ...measure, notes: convertNotesToMono(notes) };
               case TRACK_MODE.BEAT:
-                return {
-                  ...section,
-                  notes: convertNotesToBeat(action.notes.notes),
-                };
+                return { ...measure, notes: convertNotesToBeat(notes) };
               default:
-                return { ...section, notes: action.notes.notes };
+                return measure;
             }
           });
         });
-
-        return { ...track, playingnotes: track.playingnotes,patterns: updatedPatterns, changesWereSaved: false };
+        return { ...track, patterns };
       });
-
-      return { ...state, tracks: updatedTracks };
+      return { ...state, tracks: updatedTracks, changesWereSaved: false };
+    }
 
     case CLEAR_MEASURE_NOTES:
       updatedTracks = state.tracks.map((track, i) => {
@@ -475,10 +438,10 @@ export function editorReducer(state = initialTrackReducer, action: any) {
           });
         });
 
-        return { ...track, patterns: updatedPatterns, changesWereSaved: false };
+        return { ...track, patterns: updatedPatterns };
       });
 
-      return { ...state, tracks: updatedTracks };
+      return { ...state, tracks: updatedTracks, changesWereSaved: false };
 
     case CLEAR_SECTION_NOTES:
       updatedTracks = state.tracks.map((track, i) => {
@@ -499,10 +462,10 @@ export function editorReducer(state = initialTrackReducer, action: any) {
           });
         });
 
-        return { ...track, patterns: updatedPatterns, changesWereSaved: false };
+        return { ...track, patterns: updatedPatterns };
       });
 
-      return { ...state, tracks: updatedTracks };
+      return { ...state, tracks: updatedTracks, changesWereSaved: false };
 
     case UPDATE_TRACK_NOTE:
       updatedTracks = state.tracks.map((track, i) => {
