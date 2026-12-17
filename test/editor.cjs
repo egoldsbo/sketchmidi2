@@ -122,6 +122,39 @@ app.once('browser-window-created', (_, window) => {
     await until(() => events.some(e => e.type === 'stop'));
     assert.deepEqual(events.filter(e => ['start', 'stop'].includes(e.type)).map(e => e.type),
       ['start', 'stop']);
+    // Release immediately after crossing the last cell. The grid and the
+    // miniature preview must agree with the saved notes after a fast erase.
+    const drag = (from, to) => js(`(() => {
+      const cell = x => document.querySelector('button[x="' + x + '"][y="0"]');
+      const fire = (x, type) => cell(x).dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerType: 'mouse'
+      }));
+      fire(${from}, 'pointerdown');
+      fire(${to}, 'pointerover');
+      fire(${to}, 'pointerup');
+    })()`);
+    const row = () => editor.tracks[0].patterns[0][0].notes.slice(1, 8).map(c => c[0]);
+    const colors = () => js(`Array.from({ length: 7 }, (_, i) =>
+      [...document.querySelectorAll('button[x="' + (i + 1) + '"][y="0"]')]
+        .slice(0, 2).map(b => getComputedStyle(b.firstElementChild).color))`);
+    const empty = await colors();
+    await drag(1, 7);
+    await until(() => row().every(Boolean));
+    const filled = await colors();
+    filled.forEach((pair, i) => {
+      assert.equal(pair.length, 2);
+      pair.forEach((color, j) => assert.notEqual(color, empty[i][j]));
+    });
+    await drag(7, 1);
+    await wait(150);
+    assert.deepEqual(row(), Array(7).fill(0));
+    assert.deepEqual(await colors(), empty);
+    await icon('cog');
+    await button('Save');
+    await until(() => editor.changesWereSaved);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(saved.tracks[0].patterns[0][0].notes.slice(1, 8).map(c => c[0]), row());
+    console.log('Passed rapid left-drag erase in grid, preview and saved song');
     app.exit(0);
   });
 });

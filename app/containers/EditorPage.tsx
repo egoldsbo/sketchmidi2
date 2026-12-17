@@ -61,15 +61,6 @@ import {
 
 import { cloneMatrix } from '../redux/reducers/tracks';
 
-function debounce(func, wait) {
-  let timeout;
-  return function(...args) {
-    const context = this;
-    clearTimeout(timeout);
-    timeout = setTimeout(() => func.apply(context, args), wait);
-  };
-}
-
 const MAX_TABS = 16;
 
 const scaleOptions = Object.entries(SCALE_TYPE).map(([k, v]) => ({
@@ -183,6 +174,7 @@ export default function EditorPage() {
 
   const [subDivisions, setSubDivisions] = useState(4);
 
+  const dragStart = React.useRef<{ x: number; y: number } | null>(null);
   const [temporaryNotes, setTemporaryNotes] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [lastUpdatedCell, setLastUpdatedCell] = useState(false);
@@ -465,77 +457,69 @@ export default function EditorPage() {
 
   const onConfigOpen = () => setIsConfigOpen(!isConfigOpen);
   const onHelpOpen = () => setIsHelpOpen(!isHelpOpen);
-//irshad
-const handleMouseLeave = (event) => {
- if(event.clientX<0||event.clientY<0||event.clientX>window.innerWidth||event.clientY>window.innerHeight){
-    setIsUpdating(false);
-    setLastUpdatedCell(false);
- }
-};
-useEffect(() => {
-  window.addEventListener('mouseup', handleMouseLeave);
-  return () => {
-      window.removeEventListener('mouseup', handleMouseLeave);
+
+  useEffect(() => {
+    // Releasing outside the grid cancels the temporary edit.
+    const cancelDrag = () => {
+      if (!dragStart.current) return;
+      dragStart.current = null;
+      setIsUpdating(false);
+      setLastUpdatedCell(false);
+    };
+    window.addEventListener('pointerup', cancelDrag);
+    window.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('blur', cancelDrag);
+    return () => {
+      window.removeEventListener('pointerup', cancelDrag);
+      window.removeEventListener('pointercancel', cancelDrag);
+      window.removeEventListener('blur', cancelDrag);
+    };
+  }, []);
+
+  const startUpdating = ({ x, y, event }) => {
+    dragStart.current = { x, y };
+    const notes = cloneMatrix(currentNotes);
+    notes[x][y] = 1 + 6;
+    setTemporaryNotes(notes);
+    setIsUpdating({ x: event.clientX, cell: { x, y } });
+    setLastUpdatedCell({ x, y });
   };
-}, []);
 
-  const startUpdating = useCallback(
+  const onUpdating = ({ x, y }) => {
+    if (!dragStart.current) return;
+    setLastUpdatedCell({ x, y });
 
+    let notes = cloneMatrix(currentNotes);
+    const startX = dragStart.current.x;
 
-    ({ x, y, event }) => {
-      // console.log(x, y);
-      let notes = cloneMatrix(currentNotes);
-      notes[x][y] = 1 + 6;
-      setTemporaryNotes(notes);
-      setIsUpdating({ x: event.clientX, cell: { x, y } });
-      setLastUpdatedCell({ x, y });
-    },
-    [isUpdating, lastUpdatedCell, temporaryNotes, currentNotes]
-  );
-
-
-
-  const onUpdatingLogic= useCallback(
-    ({ x, y, event }) => {
-      //ipcRenderer.send('poster', {post:"ping"});
-      setLastUpdatedCell({ x, y });
-      if (!isUpdating) return;
-
-      let notes = cloneMatrix(currentNotes);
-      let startX = isUpdating.cell.x;
-
-      if (x < startX) {
-        for (let i = x; i <= startX; i++) {
-          notes[i][y] = 0;
-        }
-      } else {
-        let dx = x - startX;
-
-        if (dx === 0) {
-          notes[x][y] = 1 + 6;
-        } else {
-          notes[startX][y] = mode === TRACK_MODE.BEAT ? 1 + 6 : 4 + 6;
-          for (let i = startX + 1; i < x; i++) {
-            notes[i][y] = mode === TRACK_MODE.BEAT ? 1 + 6 : 2 + 6;
-          }
-          notes[x][y] = mode === TRACK_MODE.BEAT ? 1 + 6 : 3 + 6;
-        }
+    if (x < startX) {
+      for (let i = x; i <= startX; i++) {
+        notes[i][y] = 0;
       }
+    } else {
+      let dx = x - startX;
 
-      setTemporaryNotes(notes);
-    },
-    [isUpdating, lastUpdatedCell, temporaryNotes]
-  );
+      if (dx === 0) {
+        notes[x][y] = 1 + 6;
+      } else {
+        notes[startX][y] = mode === TRACK_MODE.BEAT ? 1 + 6 : 4 + 6;
+        for (let i = startX + 1; i < x; i++) {
+          notes[i][y] = mode === TRACK_MODE.BEAT ? 1 + 6 : 2 + 6;
+        }
+        notes[x][y] = mode === TRACK_MODE.BEAT ? 1 + 6 : 3 + 6;
+      }
+    }
 
-  const onUpdating = debounce(onUpdatingLogic, 50);
-//irshad
-  const stopUpdating = ({ x, y}) => {
-    if (isUpdating && typeof x !== 'undefined' && typeof y !== 'undefined') {
-      const startCell = isUpdating.cell;
-      const startX = Math.min(startCell.x, lastUpdatedCell.x);
-      const finalX = Math.max(startCell.x, lastUpdatedCell.x);
+    setTemporaryNotes(notes);
+  };
 
-      dispatch(updateTrackNote(startCell, lastUpdatedCell));
+  const stopUpdating = ({ x, y }) => {
+    const startCell = dragStart.current;
+    if (startCell && typeof x !== 'undefined' && typeof y !== 'undefined') {
+      // Pointer-up is authoritative even if the last move hasn't rendered.
+      const startX = Math.min(startCell.x, x);
+      const finalX = Math.max(startCell.x, x);
+      dispatch(updateTrackNote(startCell, { x, y }));
 
       // get new state to send to node
       const newState = store.getState();
@@ -543,11 +527,12 @@ useEffect(() => {
       notesHaveChanged(false, 'note_draw', {
         sx: startX,
         ex: finalX,
-        y: lastUpdatedCell.y,
+        y,
         currentTrack,
         currentPattern
       });
     }
+    dragStart.current = null;
     setIsUpdating(false);
     setLastUpdatedCell(false);
   };
@@ -830,12 +815,9 @@ useEffect(() => {
           onCopyPaste={onSectionCopyPaste}
           onTransposeUp={transposeSectionUp}
           onTransposeDown={transposeSectionDown}
-          pattern={[
-            currentTrack.patterns[currentPattern][0].notes,
-            currentTrack.patterns[currentPattern][1].notes,
-            currentTrack.patterns[currentPattern][2].notes,
-            currentTrack.patterns[currentPattern][3].notes,
-          ]}
+          pattern={currentTrack.patterns[currentPattern].map((section, i) =>
+            i === currentTrack.currentSection ? currentMatrix : section.notes
+          )}
           highlighted={
             currentTrack.playingMode === PLAYING_MODE.PATTERN
               ? lastPlayedCol

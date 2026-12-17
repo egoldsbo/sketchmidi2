@@ -100,6 +100,11 @@ const StepSequencerWithRef = (
   },
   ref
 ) => {
+  // Memoized cells can retain listeners from an earlier drag or measure.
+  const handlers = React.useRef({ startUpdating, stopUpdating, onMove });
+  React.useLayoutEffect(() => {
+    handlers.current = { startUpdating, stopUpdating, onMove };
+  });
   const theme = useTheme();
   let columnsPerSubDivision = useMemo(
     () => Math.floor(matrix.length / subDivisions),
@@ -179,9 +184,9 @@ const StepSequencerWithRef = (
                   isPlaying={isPlaying}
                   filled={cell}
                   key={'cell.' + x + '.' + y}
-                  onPointerDown={(event) => startUpdating({event, x, y})}
-                  onPointerUp={(event) => stopUpdating({event, x, y})}
-                  onPointerEnter={(event) => onMove({event, x, y})}
+                  onPointerDown={(event) => handlers.current.startUpdating({event, x, y})}
+                  onPointerUp={(event) => handlers.current.stopUpdating({event, x, y})}
+                  onPointerEnter={(event) => handlers.current.onMove({event, x, y})}
                   color={colorFull}
                   highlighted={is15 && y === 7}
                   colHighlight={x === highlighted}
