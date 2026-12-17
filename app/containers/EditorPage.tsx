@@ -288,7 +288,6 @@ export default function EditorPage() {
     }
 
     dispatch(changeTempo(t));
-    ipcRenderer.send('tempoChange', { tempo:t});
 
   };
 

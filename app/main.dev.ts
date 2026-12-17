@@ -30,7 +30,6 @@ let lastnotes=new Map();
 let didMidiChange = false;
 let appState: any = {};
 let swinger;
-var newtempo = 120;
 var newswing = 0;
 var midiClockTicks = -1;
 const START_TEMPO = 120;
@@ -314,13 +313,11 @@ const createWindow = async () => {
   let counter = 0;
   const midiTimerCallback = () => {
 
-    midiClockTicks++;
-    if(midiclock==true){
-    output?.send('clock');
-
-    }
-    midiClockTicks = midiClockTicks % 6;
-    if (midiClockTicks == 0) {
+    // Keep the half-speed MIDI output (12 pulses per editor beat).
+    // Four sixteenth-note columns per beat means three pulses per column.
+    if (midiclock) output?.send('clock');
+    midiClockTicks = (midiClockTicks + 1) % 3;
+    if (midiClockTicks === 0) {
 
       tickObserved = true;
       const col = counter;
@@ -455,11 +452,6 @@ const createWindow = async () => {
     if (transindex == currenttrans) releaseTrackNotes(trackz);
   });
 
-  ipcMain.on('tempoChange', (evt, { tempo }) => {
-    newtempo = tempo;
-    console.log("tempo",newtempo);
-  });
-
   ipcMain.on('poster', (evt, { post }) => {
    console.log("poster",post);
   });
@@ -480,6 +472,12 @@ const createWindow = async () => {
   ipcMain.on('state', (evt, { fullState }) => {
 
     appState = fullState;
+    // Slider edits and song loads both update editor state. Keep the current
+    // column and pulse phase when the timer interval changes.
+    const tempo = Number(fullState.editor.tempo);
+    if (Number.isFinite(tempo) && tempo >= 10 && tempo <= 360 && tempo !== swinger.tempo) {
+      swinger.setTempo(tempo);
+    }
   });
 
   ipcMain.on(
