@@ -1,12 +1,9 @@
-//irshad
-
 class Timer {
   timeInterval: number = 1000;
   startOffset: number = 0;
   callback: () => void;
 
   timeout: NodeJS.Timeout;
-  drift: number = 0;
   expected: number;
 
   constructor(callback: () => void, timeInterval: number, startOffset:number = 0) {
@@ -16,15 +13,18 @@ class Timer {
   }
 
   start() {
-    this.expected = Date.now() + this.startOffset;
+    this.expected = performance.now() + this.startOffset;
     this.timeout = setTimeout(this.preTick.bind(this), this.startOffset);
   }
 
   preTick() {
-    let drift = Date.now() - this.expected;
+    this.scheduleNext();
+  }
 
+  private scheduleNext() {
+    // Measure after the callback so its execution time does not add drift.
     this.expected += this.timeInterval;
-    this.timeout = setTimeout(this.tick.bind(this), this.timeInterval - drift);
+    this.timeout = setTimeout(this.tick.bind(this), Math.max(1, this.expected - performance.now()));
   }
 
   stop() {
@@ -32,11 +32,8 @@ class Timer {
   }
 
   tick() {
-    let drift = Date.now() - this.expected;
-
     this.callback();
-    this.expected += this.timeInterval;
-    this.timeout = setTimeout(this.tick.bind(this), this.timeInterval - drift);
+    this.scheduleNext();
   }
 }
 

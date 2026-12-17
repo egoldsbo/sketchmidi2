@@ -95,8 +95,6 @@ const StepSequencerWithRef = (
     last,
     onClick,
     onMove,
-    finalCell = {x: -2, y: -2},
-    startCell,
   },
   ref
 ) => {
@@ -124,17 +122,6 @@ const StepSequencerWithRef = (
     () => Color(color).hsl().alpha(0.75).toString(),
     [color]
   );
-
-  if(!startCell) {
-    startCell = finalCell;
-  }
-
-  const minX = Math.min(startCell.x, finalCell.x) - 1;
-  const maxX = Math.max(startCell.x, finalCell.x) + 1;
-  const y = finalCell.y;
-  const minY = y - 1 >= 0 ? y - 1 : y;
-  const maxY = y + 1 <= 15 ? y + 1 : y;
-  // console.log(minX, maxX, minY, maxY);
 
   const grid = useMemo(
     () => () => {
@@ -193,10 +180,6 @@ const StepSequencerWithRef = (
                   colHighlightColor={preview ? color075 : color025}
                   x={x}
                   y={y}
-                  minX={minX}
-                  maxX={maxX}
-                  minY={minY}
-                  maxY={maxY}
                 >
                   <Note
                     key={'note.' + x + '.' + y}
@@ -216,7 +199,13 @@ const StepSequencerWithRef = (
 };
 
 const StepSequencer = React.memo(React.forwardRef(StepSequencerWithRef), (props, newProps) => {
-  return JSON.stringify(props) === JSON.stringify(newProps);
+  return props.matrix === newProps.matrix &&
+    props.highlighted === newProps.highlighted &&
+    props.isPlaying === newProps.isPlaying &&
+    props.color === newProps.color &&
+    props.subDivisions === newProps.subDivisions &&
+    props.last === newProps.last && props.preview === newProps.preview &&
+    props.onClick === newProps.onClick;
 });
 
 StepSequencer.defaultProps = {
@@ -240,8 +229,6 @@ StepSequencer.propTypes = {
   onClick: PropTypes.func,
   onMove: PropTypes.func,
   last: PropTypes.bool,
-  startCell: PropTypes.object,
-  finalCell: PropTypes.object,
 };
 
 export default StepSequencer;

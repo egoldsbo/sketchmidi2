@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback } from 'react';
+import React from 'react';
 import isPropValid from '@emotion/is-prop-valid';
 import styled from '@emotion/styled';
 
@@ -43,14 +43,7 @@ const CellStyle = styled('button', {
 `;
 
 export const Cell = React.memo(CellStyle, (props, nextProps) => {
-  const isInsideUpdateArea =
-    props.x >= nextProps.minX &&
-    props.x <= nextProps.maxX &&
-    props.y >= nextProps.minY &&
-    props.y <= nextProps.maxY;
-
   return (
-    !isInsideUpdateArea &&
     props.isPlaying === nextProps.isPlaying &&
     props.filled === nextProps.filled &&
     props.color === nextProps.color &&

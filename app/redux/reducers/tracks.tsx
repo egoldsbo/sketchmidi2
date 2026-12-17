@@ -343,11 +343,9 @@ export function editorReducer(state = initialTrackReducer, action: any) {
     case CHANGE_OCTAVE:
       updatedTracks = state.tracks.map((track, i) => {
 
-        console.log("Tracks Playing note ",track.playingnotes);
         if (i !== state.activeTrack) {
           return track;
         }
-        console.log("ping :",track);
         return { ...track, octave: action.octave
         };
       });

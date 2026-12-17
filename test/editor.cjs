@@ -12,7 +12,12 @@ const file = path.join(dir, 'song.json');
 app.setPath('userData', dir);
 const events = [];
 let editor;
-ipcMain.on('state', (_, { fullState }) => { editor = fullState.editor; });
+const { applyUpdate } = require('../app/utils/editorSync');
+const updates = [];
+ipcMain.on('state', (_, update) => {
+  updates.push(update);
+  editor = applyUpdate(editor, structuredClone(update));
+});
 midi.getOutputs = () => ['SketchMIDI 1'];
 midi.Output = class {
   send(type, data) { events.push({ type, data, time: performance.now() }); }
@@ -155,6 +160,50 @@ app.once('browser-window-created', (_, window) => {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.deepEqual(saved.tracks[0].patterns[0][0].notes.slice(1, 8).map(c => c[0]), row());
     console.log('Passed rapid left-drag erase in grid, preview and saved song');
+    // Ten tracks at maximum tempo. Keep a reference note on every step
+    // while repeatedly drawing and erasing the same row on track one.
+    song.tempo = 360;
+    song.tracks = Array.from({ length: 10 }, (_, channel) => {
+      const track = structuredClone(saved.tracks[0]);
+      track.channel = channel;
+      track.name = String(channel + 1);
+      track.patterns[0][0].notes.forEach(c => {
+        c.fill(0);
+        if (channel) c[0] = 1;
+      });
+      return track;
+    });
+    fs.writeFileSync(file, JSON.stringify(song));
+    await button('Load');
+    await icon('cog');
+    await until(() => editor.tracks.length === 10);
+    updates.length = 0;
+    events.length = 0;
+    await icon('play');
+    await until(() => notes('noteon').length >= 18);
+    for (let i = 0; i < 20; i++) {
+      await drag(0, 15);
+      await drag(15, 0);
+    }
+    await icon('stop');
+    await until(() => events.some(e => e.type === 'stop'));
+    assert.equal(updates.length, 40);
+    assert.ok(updates.every(u => !u.editor && u.tracks.length === 1 &&
+      u.tracks[0].sections.length === 1));
+    assert.deepEqual(row(), Array(7).fill(0));
+    const held = new Set();
+    for (const { type, data } of events) {
+      if (type !== 'noteon' && type !== 'noteoff') continue;
+      const id = data.channel + '/' + data.note;
+      if (type === 'noteon') {
+        assert.ok(!held.has(id), 'Retrigger before Note Off: ' + id);
+        held.add(id);
+      } else {
+        assert.ok(held.delete(id), 'Unmatched Note Off: ' + id);
+      }
+    }
+    assert.equal(held.size, 0);
+    console.log('Passed 40 edits at 360 BPM, 10 tracks, no full-song updates or hanging notes');
     app.exit(0);
   });
 });

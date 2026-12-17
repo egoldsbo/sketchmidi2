@@ -31,3 +31,16 @@ dialog and update check. It needs a desktop and does not verify hardware.
 To check routing, record a pattern in a DAW, confirm note-on and note-off,
 change tempo, toggle MIDI clock, and verify that Stop leaves no notes held.
 Save and reopen the pattern and compare the grid and track settings.
+
+## Playback checks
+
+The main process owns active MIDI notes. It keeps the original channel and
+pitch until the last track using that note releases it. Edits send changed
+fields and sections. Opening a song or changing the track count replaces the
+snapshot and releases held notes. The external clock intentionally sends
+12 pulses per editor beat. Four sequencer columns advance per beat.
+
+The editor test also runs 40 alternating draw and erase gestures at 360 BPM
+with ten tracks. It fails on full-song updates during those edits, duplicate
+Note On, unmatched Note Off, or notes left active after Stop. Timing checks
+use simulated MIDI output, so verify device latency separately.
