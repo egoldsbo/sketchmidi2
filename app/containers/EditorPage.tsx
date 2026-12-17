@@ -264,7 +264,7 @@ export default function EditorPage() {
       filePath,
     });
 
-    dispatch(loadTracks(tracksFromFile));
+    if (tracksFromFile) dispatch(loadTracks(tracksFromFile));
   };
   const toggleMidiClock = () => {
     ipcRenderer.send('toggleMidiClock');
@@ -417,7 +417,7 @@ export default function EditorPage() {
   }, [currentStateIsSaved]);
 
   useEffect(() => {
-    ipcRenderer.on('fileSaved', ({ filePath }) => {
+    ipcRenderer.on('fileSaved', (_event, { filePath }) => {
       dispatch(saveTracks(filePath));
     });
     ipcRenderer.on('savePlayingNotes',(evt,{trackName, playingnotes})=>{

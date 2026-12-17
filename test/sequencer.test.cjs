@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-require('@babel/register')({ extensions: ['.ts'], envName: 'test' });
+require('@babel/register')({ extensions: ['.ts', '.tsx'], envName: 'test' });
 const transpose = require('../app/utils/transpose').default;
 const Swinger = require('../app/utils/swinger').default;
 const openOutput = require('../app/utils/midiOutput').default;
@@ -49,4 +49,17 @@ test('native MIDI package loads and encodes note, CC and transport messages', ()
   assert.deepEqual(encode('noteoff', { channel: 2, note: 60, velocity: 0 }), [130, 60, 0]);
   assert.deepEqual(encode('cc', { channel: 0, controller: 1, value: 64 }), [176, 1, 64]);
   assert.deepEqual(['start', 'clock', 'stop'].map(type => encode(type).map(Number)), [[250], [248], [252]]);
+});
+
+test('saving and reopening a song preserves the tracks and current file path', () => {
+  const { editorReducer } = require('../app/redux/reducers/tracks');
+  const { saveTracks, loadTracks } = require('../app/redux/actions');
+  const song = editorReducer(undefined, { type: 'init' });
+  const saved = editorReducer(song, saveTracks('song.json'));
+  assert.equal(saved.filePath, 'song.json');
+  assert.equal(saved.changesWereSaved, true);
+  const state = JSON.parse(JSON.stringify(song));
+  const reopened = editorReducer(saved, loadTracks({ state, filePath: 'copy.json' }));
+  assert.deepEqual(reopened.tracks, state.tracks);
+  assert.equal(reopened.filePath, 'copy.json');
 });

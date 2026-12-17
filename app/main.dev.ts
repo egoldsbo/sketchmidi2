@@ -150,7 +150,14 @@ const createWindow = async () => {
     contents.once('render-process-gone', () => app.exit(1));
     contents.once('did-finish-load', async () => {
       const rendered = await contents.executeJavaScript(
-        "document.querySelectorAll('#root *').length > 50 && document.styleSheets.length > 0"
+        `(() => {
+          const control = icon => document.querySelector('#root [data-icon="' + icon + '"]')?.closest('button');
+          if (!document.styleSheets.length || !control('play')) return false;
+          control('play').click();
+          if (!control('stop')) return false;
+          control('stop').click();
+          return Boolean(control('play'));
+        })()`
       );
       app.exit(rendered ? 0 : 1);
     });
@@ -159,7 +166,7 @@ const createWindow = async () => {
 
   mainWindow.on('close', function (e) {
      if (!stateIsSaved) {
-       const choice = dialog.showMessageBoxSync(this, {
+       const choice = dialog.showMessageBoxSync(mainWindow, {
          type: 'question',
          buttons: ['Yes', 'No'],
          title: 'Unsaved Track',
@@ -640,38 +647,36 @@ var notestooff=trackz.playingnotes;
       //Placeholder 3
       filters: [{ name: 'eMidi', extensions: ['json'] }],
     };
-    dialog.showSaveDialog(mainWindow, options).then(({ filePath }) => {
+    dialog.showSaveDialog(mainWindow, options).then(async ({ filePath }) => {
+      if (!filePath) return;
       const toSave = { ...state };
       delete toSave.filePath;
-
-      fs.writeFile(filePath, JSON.stringify(toSave), 'utf8', () =>
-        console.log(`Created ${filePath}`)
-      );
-      ipcMain.send('fileSaved', { filePath });
-    });
+      await fs.promises.writeFile(filePath, JSON.stringify(toSave), 'utf8');
+      evt.reply('fileSaved', { filePath });
+    }).catch(error => dialog.showErrorBox('Save eMidi file', error.message));
   });
 
   ipcMain.on('changeMode', (evt, { mode, newMode }) => {
-    const choice = dialog.showMessageBox(this, {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
       type: 'question',
       buttons: ['Yes', 'No'],
       title: 'Change Mode',
       message: `You are trying to change the mode from ${mode} to ${newMode}. This will erase all notes on this track. Are you sure you want to proceed?`,
     });
 
-    evt.returnValue = choice !== 1;
+    evt.returnValue = choice === 0;
 
   });
 
   ipcMain.on('changeRows', (evt, { rows, newRows }) => {
-    const choice = dialog.showMessageBoxSync(this, {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
       type: 'question',
       buttons: ['Yes', 'No'],
       title: 'Change Rows',
       message: `You are trying to change the number of rows from ${rows} to ${newRows}. This will erase all notes on this track. Are you sure you want to proceed?`,
     });
 
-    evt.returnValue = choice !== 1;
+    evt.returnValue = choice === 0;
   });
 
 
@@ -681,23 +686,26 @@ var notestooff=trackz.playingnotes;
     let options = {
       title: 'Load eMidi file',
 
-      defaultPath: path.dirname(filePath) || '',
+      defaultPath: filePath ? path.dirname(filePath) : '',
 
       buttonLabel: 'Load',
 
       filters: [{ name: 'eMidi', extensions: ['json'] }],
     };
-    dialog.showOpenDialog(mainWindow, options).then(({ filePaths }) => {
-      if (filePaths.length === 0) {
-        return;
-      }
-      const filePath = filePaths[0];
-      const tracksState = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-
-      evt.returnValue = { state: tracksState, filePath };
-    });
+    const paths = dialog.showOpenDialogSync(mainWindow, options);
+    if (!paths?.length) {
+      evt.returnValue = null;
+      return;
+    }
+    try {
+      const state = JSON.parse(fs.readFileSync(paths[0], 'utf8'));
+      if (!Array.isArray(state?.tracks)) throw new Error('Invalid SketchMIDI file');
+      evt.returnValue = { state, filePath: paths[0] };
+    } catch (error) {
+      evt.returnValue = null;
+      dialog.showErrorBox('Load eMidi file', error.message);
+    }
   });
-
 
   ipcMain.on('stateStatusUpdate', (evt, { currentStateIsSaved }) => {
     stateIsSaved = currentStateIsSaved;
