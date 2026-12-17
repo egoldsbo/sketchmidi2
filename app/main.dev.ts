@@ -9,38 +9,25 @@
  * `./app/main.prod.js` using webpack. This gives us some performance wins.
  */
 import path from 'path';
-import { app, session, BrowserWindow, ipcMain, dialog, netLog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
-import easymidi from 'easymidi';
+import * as easymidi from 'easymidi';
+import openOutput from './utils/midiOutput';
+
+const smokeTest = process.env.SKETCHMIDI_SMOKE === '1';
 import MenuBuilder from './menu';
 import fs from 'fs';
-import { PLAYING_MODE, TRACK_MODE } from './constants/modes';
-import clamp from './utils/clamp';
-import transpose from './utils/transpose';
+import Playback from './utils/playback';
+import { applyUpdate } from './utils/editorSync';
 import Swinger from './utils/swinger';
-import { updateSelectedPattern } from './redux/actions';
-import { current } from 'immer';
-import { push } from 'connected-react-router';
-
-let lastnotes=new Map();
-let didMidiChange = false;
-let appState: any = {};
-let swinger;
-var newtempo = 120;
-var newswing = 0;
-var midiClockTicks = -1;
-const START_TEMPO = 120;
-var currenttrans=0;
-var newlyplayednotes=[];
-var midiclock=true;
 
 export default class AppUpdater {
   constructor() {
     log.transports.file.level = 'info';
     autoUpdater.logger = log;
 
-    autoUpdater.checkForUpdates();
+    autoUpdater.checkForUpdates().catch(error => log.error(error));
 
     autoUpdater.on('update-available', () => {
       dialog.showMessageBox({
@@ -112,9 +99,8 @@ app.whenReady().then(async () => {
     process.env.NODE_ENV === 'development' ||
     process.env.DEBUG_PROD === 'true'
   ) {
-    await session.defaultSession.loadExtension("/home/otho/.config/Electron/extensions/fmkadmapgofadopljbjfkapdkoienihi");
+    await installExtensions();
 
-    // installExtensions();
   }
 });
 
@@ -131,19 +117,49 @@ const createWindow = async () => {
         process.env.ERB_SECURE !== 'true'
         ? {
           nodeIntegration: true,
+          contextIsolation: false,
         }
         : {
+          sandbox: false,
           preload: path.join(__dirname, 'dist/renderer.prod.js'),
         },
   });
 
 
 
-  mainWindow.loadURL(`file://${__dirname}/app.html`);
+  let tickObserved = false;
+  if (smokeTest) {
+    process.on('uncaughtException', error => {
+      console.error(error);
+      app.exit(1);
+    });
+    process.on('unhandledRejection', error => {
+      console.error(error);
+      app.exit(1);
+    });
+    const contents = mainWindow.webContents;
+    contents.once('did-fail-load', () => app.exit(1));
+    contents.once('render-process-gone', () => app.exit(1));
+    contents.once('did-finish-load', async () => {
+      const rendered = await contents.executeJavaScript(
+        `(async () => {
+          const control = icon => document.querySelector('#root [data-icon="' + icon + '"]')?.closest('button');
+          if (!document.styleSheets.length || !control('play')) return false;
+          control('play').click();
+          await new Promise(resolve => setTimeout(resolve, 500));
+          if (!control('stop')) return false;
+          control('stop').click();
+          return Boolean(control('play'));
+        })()`
+      );
+      app.exit(rendered && tickObserved && !swinger.isPlaying ? 0 : 1);
+    });
+  }
+  mainWindow.loadFile(path.join(__dirname, 'app.html'));
 
   mainWindow.on('close', function (e) {
      if (!stateIsSaved) {
-       const choice = dialog.showMessageBoxSync(this, {
+       const choice = dialog.showMessageBoxSync(mainWindow, {
          type: 'question',
          buttons: ['Yes', 'No'],
          title: 'Unsaved Track',
@@ -151,21 +167,10 @@ const createWindow = async () => {
        });
        if (choice === 1) {
          e.preventDefault();
+         return;
        }
      }
-
-    for (var i = 0; i < 16; i++) {
-      for (var j = 0; j < 127; j++) {
-        output.send('noteoff', {
-          note: j,
-          velocity: 0,
-          channel: i,
-        });
-
-
-      }
-    }
-
+     stopPlayback();
   });
   // @TODO: Use 'ready-to-show' event
   //        https://github.com/electron/electron/blob/master/docs/api/browser-window.md#using-ready-to-show-event
@@ -182,210 +187,32 @@ const createWindow = async () => {
     }
   });
 
-  const midiCallback =
-    (
-      evt,
-      {
-
-        notes,
-        previousNotes,
-        column,
-        realCol,
-        octave,
-        key,
-        scaleType,
-        transpositions,
-        channel,
-        beatScale,
-        playingMode,
-        randomThreshold,
-        trackplayingnotes,
-      }
-    ) => {
-
-
-      if (didMidiChange) {
-        didMidiChange = false;
-        return trackplayingnotes;
-      }
-      let lastI = notes.length - 1;
-      notes.forEach((note, i) => {
-
-        const previousNote = previousNotes[i];
-        const newMeasure = realCol % 16 === 0;
-
-        if (previousNote === 0 && note === 0) {
-          return trackplayingnotes;
-        }
-
-        let previousRealcol = realCol - 1;
-        if (previousRealcol < 0) {
-          previousRealcol = 63;
-        }
-
-        let transposition = transpositions[Math.floor(realCol / 16)];
-        let pastTransposition = transpositions[Math.floor(previousRealcol / 16)];
-        let midiNote;
-        let previousMidiNote;
-
-        if (playingMode !== TRACK_MODE.BEAT) {
-          midiNote = clamp(transpose(
-            octave * 12,
-            transposition + scaleType + (lastI - i)
-          ) + key, 0, 127);
-          previousMidiNote = clamp(transpose(
-            octave * 12,
-            pastTransposition + scaleType + (lastI - i)
-          ) + key, 0, 127);
-        } else {
-          midiNote = beatScale[lastI - i];
-          previousMidiNote = beatScale[lastI - i];
-        }
-
-        // console.log(realCol, newMeasure);
-        if (((((previousNote && (note === 0 || note === 1)) || newMeasure)) || (previousNote === 3 || previousNote === 1) && note === 4) && note_map[channel][previousMidiNote]) {
-          output.send('noteoff', {
-            note: previousMidiNote,
-            velocity: 0,
-            channel,
-          });
-
-          let index = trackplayingnotes.indexOf(previousMidiNote);
-          if (index !== -1) {
-            trackplayingnotes.splice(index, 1);
-            }
-          note_map[channel][previousMidiNote] = false;
-
-        }
-
-        if ((note === 1 || note === 4) && !note_map[channel][midiNote]) {
-          let rand = Math.random() * 100;
-          if (rand < randomThreshold) {
-            output.send('noteon', {
-              note: midiNote,
-              velocity: 127,
-              channel,
-            });
-            if (!trackplayingnotes.includes(midiNote)) {
-              trackplayingnotes.push(midiNote);
-          }
-            note_map[channel][midiNote] = true;
-          }
-        }
-      });
-
-
-      return trackplayingnotes;
-
-    }
-
-  let counter = 0;
-  const midiTimerCallback = () => {
-
-    midiClockTicks++;
-    if(midiclock==true){
-    output.send('clock');
-
-    }
-    midiClockTicks = midiClockTicks % 6;
-    if (midiClockTicks == 0) {
-
-      const col = counter;
-      mainWindow.webContents.send('tick', { col: counter });
-
-      const editor: any = appState.editor;
-      const { tracks, beatScale, transpositions: allTranspositions, key: masterKey, scaleType: masterScaleType, currentPattern } = editor;
-
-      const transpositions = allTranspositions[currentPattern];
-     currenttrans=Math.floor((counter) / 16);
-
-      tracks.forEach((track, t) => {
-        let notes;
-        if (track.playingMode === PLAYING_MODE.PATTERN) {
-          notes = [
-            ...track.patterns[currentPattern][0].notes,
-            ...track.patterns[currentPattern][1].notes,
-            ...track.patterns[currentPattern][2].notes,
-            ...track.patterns[currentPattern][3].notes,
-          ];
-        } else {
-          notes =
-            track.patterns[currentPattern][track.currentSection].notes;
-
-          //track.pattern.cell[section]][x][y]
-          //track.patterns[pattern][section].notes;
-        }
-        const noteCol =
-          track.playingMode === PLAYING_MODE.PATTERN ? col : col % 16;
-
-
-
-
-        if (!track.isMuted) {
-          track.playingnotes =
-            midiCallback({}, {
-              beatScale,
-              playingMode: track.mode,
-              previousNotes:
-                notes[noteCol - 1 >= 0 ? noteCol - 1 : notes.length - 1],
-              notes: notes[noteCol],
-              column: noteCol,
-              realCol: col,
-              octave: track.octave,
-              channel: track.channel,
-              transpositions,
-              key: masterKey,
-              scaleType: masterScaleType,
-              randomThreshold: track.randomThreshold,
-              trackplayingnotes: track.playingnotes,
-
-            });
-
-        }
-        mainWindow.webContents.send('savePlayingNotes', { trackName:track.name, playingnotes:track.playingnotes});
-        console.log(track.name,track.playingnotes);
-      });
-
-
-      counter++;
-      counter = counter % 64;
-    }
-  }
-
-  ipcMain.on('swingChange', (evt, { swing }) => {
-    newswing = swing;
-  });
-
-  //tracks[1].sections[A].patterns[2].cell[0][0]
-  swinger = new Swinger(midiTimerCallback, START_TEMPO, 0);
-
-  const outputName = 'SketchMIDI'.toLowerCase();
-
   let output;
+  let editor;
+  let counter = 0;
+  let pulse = 0;
+  let clockEnabled = true;
+  const playback = new Playback((type, data) => output?.send(type, data));
+  const swinger = new Swinger(() => {
+    // Keep half-speed clock output and four sixteenth-note columns per beat.
+    if (clockEnabled) output?.send('clock');
+    if (pulse === 0 && editor) {
+      tickObserved = true;
+      playback.advance(editor, counter);
+      mainWindow.webContents.send('tick', { col: counter });
+      counter = (counter + 1) % 64;
+    }
+    pulse = (pulse + 1) % 3;
+  }, 120);
 
-  var deviceNotFound = true;
-
-
-
-    let allOutputs = easymidi.getOutputs();
-    allOutputs.some((name) => {
-      let deviceName = name.toLowerCase();
-      if (deviceName.indexOf(outputName) > -1) {
-
-        deviceNotFound = false;
-        console.log("We have found our device");
-        return (output = new easymidi.Output(name));
-
-      }
-    });
-    if (deviceNotFound == true){
-    output = new easymidi.Output(outputName, true);
-    deviceNotFound = false;
-    console.log("We created a port named",outputName);
+  try {
+    output = openOutput(easymidi, process.platform);
+  } catch (error) {
+    console.error('Unable to open SketchMIDI output', error);
+    if (smokeTest && process.platform !== 'linux') throw error;
   }
 
-  if (deviceNotFound == true) {
-    console.log("No Device found");
+  if (!output && !smokeTest) {
     dialog.showMessageBox(mainWindow, {
       type: 'error',
       title: 'No MIDI Device Found',
@@ -393,244 +220,63 @@ const createWindow = async () => {
     });
   }
 
+  const panic = () => {
+    playback.silence();
+    const channels = new Set<number>(editor?.tracks.map(track => track.channel));
+    channels.forEach(channel => output?.send('cc', { controller: 123, value: 0, channel }));
+  };
+
+  function stopPlayback() {
+    if (!swinger.isPlaying) return;
+    swinger.stop();
+    panic();
+    if (clockEnabled) output?.send('stop');
+  }
+
+  mainWindow.webContents.on('render-process-gone', stopPlayback);
+  mainWindow.webContents.on('did-start-loading', stopPlayback);
+  const unsubscribe: Array<() => void> = [];
   mainWindow.on('closed', () => {
+    unsubscribe.forEach(remove => remove());
+    stopPlayback();
+    output?.close();
     mainWindow = null;
-    if (output) {
-      output.close();
-    }
   });
 
-  ipcMain.on('play', () => {
+  // Unregister this window's transport and file handlers when it closes.
+  const listen = (channel: string, handler: (...args: any[]) => void) => {
+    ipcMain.on(channel, handler);
+    unsubscribe.push(() => ipcMain.removeListener(channel, handler));
+  };
+
+  listen('play', () => {
+    if (!editor || swinger.isPlaying) return;
     counter = 0;
-    if(midiclock==true){
-    output.send('start');}
+    pulse = 0;
+    if (clockEnabled) output?.send('start');
     swinger.start();
   });
-
-  ipcMain.on('stop', () => {
-    counter = 0;
-    if(midiclock==true){
-    output.send('stop');}
-    midiClockTicks = -1;
-    swinger.stop();
-  });
-
-
-  ipcMain.on('currenttrackname', (evt, { currenttrackName }) => {
-    currenttrackName = currenttrackName;
-    //console.log(currenttrackname);
-  });
-
-
-
-
-  ipcMain.on('midihang', (evt, { trackz }) => {
-var notestooff=trackz.playingnotes;
-  for(var i=0;i<notestooff.length;i++){
-     output.send('noteoff', {
-      note: notestooff[i],
-      velocity: 0,
-      channel: trackz.channel,
-  });
-  let index = trackz.playingnotes.indexOf(notestooff[i]);
-  if (index !== -1) {
-    trackz.playingnotes.splice(index, 1);
-}
-  }
-  console.log('midihang',trackz.playingnotes)
-  mainWindow.webContents.send('savePlayingNotes', { trackName:trackz.name, playingnotes:trackz.playingnotes});
-  });
-
-  Main.on('midihangtrans', (evt, { trackz,transindex }) => {
-    if(transindex==currenttrans){
-    var notestooff=trackz.playingnotes;
-      for(var i=0;i<notestooff.length;i++){
-         output.send('noteoff', {
-          note: notestooff[i],
-          velocity: 0,
-          channel: trackz.channel,
-      });
-      let index = trackz.playingnotes.indexOf(notestooff[i]);
-      if (index !== -1) {
-        trackz.playingnotes.splice(index, 1);
+  listen('stop', stopPlayback);
+  listen('panic', panic);
+  listen('clock-switch-state', (_, enabled) => {
+    if (enabled !== clockEnabled && swinger.isPlaying) {
+      output?.send(enabled ? 'start' : 'stop');
     }
-      }
-      console.log('midihangtrans',trackz.playingnotes)
-      mainWindow.webContents.send('savePlayingNotes', { trackName:trackz.name, playingnotes:trackz.playingnotes});
+    clockEnabled = enabled;
+  });
+
+  listen('state', (_, update) => {
+    if (update.editor) playback.silence();
+    editor = applyUpdate(editor, update);
+    stateIsSaved = editor.changesWereSaved;
+    playback.reconcile(editor);
+    const tempo = Number(editor.tempo);
+    if (Number.isFinite(tempo) && tempo >= 10 && tempo <= 360 && tempo !== swinger.tempo) {
+      swinger.setTempo(tempo);
     }
   });
 
-
-      ipcMain.on('tempoChange', (evt, { tempo }) => {
-    newtempo = tempo;
-    console.log("tempo",newtempo);
-  });
-
-  ipcMain.on('poster', (evt, { post }) => {
-   console.log("poster",post);
-  });
-
-  ipcMain.on('clock-switch-state', (event, newState) => {
-   midiclock=newState;
-   console.log('midiclock on/off:', midiclock);
-  });
-
-  const note_map = [];
-  for (let i = 0; i < 16; i++) {
-    note_map.push([]);
-    for (let j = 0; j < 128; j++) {
-      note_map[i].push(false);
-    }
-  }
-
-  ipcMain.on('state', (evt, { fullState }) => {
-
-    appState = fullState;
-  });
-
-  ipcMain.on(
-    'note_draw',
-    (
-      evt,
-      {
-
-        notes,
-        previousNotes,
-        column,
-        realCol,
-        octave,
-        key,
-        scaleType,
-        transpositions,
-        channel,
-        beatScale,
-        playingMode,
-        turnOn,
-        extra,
-      }
-    ) => {
-      let lastI = notes.length - 1;
-      const { sx, ex, y, currentTrack, currentPattern } = extra;
-
-      const pattern = currentTrack.patterns[currentPattern];
-      const section = pattern[currentTrack.currentSection].notes;
-
-
-      let midiNote;
-      let transposition = transpositions[Math.floor(realCol / 16)];
-      for (let i = sx; i <= ex; i++) {
-        if (section[i][y] == 0) {
-          console.log(octave, transposition, scaleType, lastI - y, key);
-          midiNote = clamp(transpose(
-            octave * 12,
-            transposition + scaleType + (lastI - y)
-          ) + key, 0, 127);
-
-          let index = currentTrack.playingnotes.indexOf(midiNote);
-        if (index !== -1) {
-          currentTrack.playingnotes.splice(index, 1);
-
-
-          output.send('noteoff', {
-            note: midiNote,
-            velocity: 0,
-            channel,
-          });
-        }
-        mainWindow.webContents.send('savePlayingNotes', { trackName:currentTrack.name, playingnotes:currentTrack.playingnotes});
-          // console.log(note_map[channel], midiNote);
-          note_map[channel][midiNote] = false;
-        }
-      }
-    }
-  );
-
-  ipcMain.on(
-    'midi_change',
-    (
-      evt,
-      {
-        notes,
-        previousNotes,
-        column,
-        realCol,
-        octave,
-        key,
-        scaleType,
-        transpositions,
-        channel,
-        beatScale,
-        playingMode,
-        turnOn,
-        currenttrack,
-      }
-    ) => {
-      let lastI = notes.length - 1;
-      //didMidiChange = true;
-
-      notes.forEach((note, i) => {
-        const previousNote = previousNotes[i];
-
-        let transposition = transpositions[Math.floor(realCol / 16)];
-        let previousTransposition =
-          transpositions[
-          Math.floor((realCol - 1 >= 0 ? realCol - 1 : 63) / 16)
-          ];
-        let midiNote;
-        let previousMidiNote;
-
-        if (playingMode !== TRACK_MODE.BEAT) {
-          midiNote = clamp(transpose(
-            octave * 12,
-            transposition + scaleType + (lastI - i)
-          ) + key, 0, 127);
-          previousMidiNote = clamp(transpose(
-            octave * 12,
-            transposition + scaleType + (lastI - i)
-          ) + key, 0, 127);
-        } else {
-          midiNote = beatScale[lastI - i];
-          previousMidiNote = beatScale[lastI - i];
-        }
-
-        note_map[channel][midiNote] = false;
-
-      });
-    }
-  );
-
-  ipcMain.on(
-    'midi',
-    midiCallback
-  );
-
-
-
-  ipcMain.on('panic', (evt, tracks) => {
-    // console.log(note_map.flat(3).filter(e => e).length);
-    note_map.forEach((channel, c) => {
-      channel.forEach((note, n) => {
-        if (note) {
-          output.send('noteoff', {
-            note: n,
-            velocity: 0,
-            channel: c,
-          });
-        }
-
-        note_map[c][n] = false;
-      });
-    });
-    tracks.forEach((track) => {
-      output.send('cc', {
-        controller: 123,
-        value: 0,
-        channel: track.channel,
-      });
-    });
-  });
-
-  ipcMain.on('saveTracksToFile', (evt, { state }) => {
+  listen('saveTracksToFile', (evt, { state }) => {
     let options = {
       title: 'Save eMidi file',
 
@@ -642,76 +288,72 @@ var notestooff=trackz.playingnotes;
       //Placeholder 3
       filters: [{ name: 'eMidi', extensions: ['json'] }],
     };
-    dialog.showSaveDialog(mainWindow, options).then(({ filePath }) => {
+    dialog.showSaveDialog(mainWindow, options).then(async ({ filePath }) => {
+      if (!filePath) return;
       const toSave = { ...state };
       delete toSave.filePath;
-
-      fs.writeFile(filePath, JSON.stringify(toSave), 'utf8', () =>
-        console.log(`Created ${filePath}`)
-      );
-      ipcMain.send('fileSaved', { filePath });
-    });
+      await fs.promises.writeFile(filePath, JSON.stringify(toSave), 'utf8');
+      evt.reply('fileSaved', { filePath });
+    }).catch(error => dialog.showErrorBox('Save eMidi file', error.message));
   });
 
-  ipcMain.on('changeMode', (evt, { mode, newMode }) => {
-    const choice = dialog.showMessageBox(this, {
+  listen('changeMode', (evt, { mode, newMode }) => {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
       type: 'question',
       buttons: ['Yes', 'No'],
       title: 'Change Mode',
       message: `You are trying to change the mode from ${mode} to ${newMode}. This will erase all notes on this track. Are you sure you want to proceed?`,
     });
 
-    evt.returnValue = choice !== 1;
+    evt.returnValue = choice === 0;
 
   });
 
-  ipcMain.on('changeRows', (evt, { rows, newRows }) => {
-    const choice = dialog.showMessageBoxSync(this, {
+  listen('changeRows', (evt, { rows, newRows }) => {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
       type: 'question',
       buttons: ['Yes', 'No'],
       title: 'Change Rows',
       message: `You are trying to change the number of rows from ${rows} to ${newRows}. This will erase all notes on this track. Are you sure you want to proceed?`,
     });
 
-    evt.returnValue = choice !== 1;
+    evt.returnValue = choice === 0;
   });
 
 
 
 
-  ipcMain.on('loadTracksFromFile', (evt, { filePath }) => {
+  listen('loadTracksFromFile', (evt, { filePath }) => {
     let options = {
       title: 'Load eMidi file',
 
-      defaultPath: path.dirname(filePath) || '',
+      defaultPath: filePath ? path.dirname(filePath) : '',
 
       buttonLabel: 'Load',
 
       filters: [{ name: 'eMidi', extensions: ['json'] }],
     };
-    dialog.showOpenDialog(mainWindow, options).then(({ filePaths }) => {
-      if (filePaths.length === 0) {
-        return;
-      }
-      const filePath = filePaths[0];
-      const tracksState = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-
-      evt.returnValue = { state: tracksState, filePath };
-    });
+    const paths = dialog.showOpenDialogSync(mainWindow, options);
+    if (!paths?.length) {
+      evt.returnValue = null;
+      return;
+    }
+    try {
+      const state = JSON.parse(fs.readFileSync(paths[0], 'utf8'));
+      if (!Array.isArray(state?.tracks) || !state.tracks.length) throw new Error('Invalid SketchMIDI file');
+      evt.returnValue = { state, filePath: paths[0] };
+    } catch (error) {
+      evt.returnValue = null;
+      dialog.showErrorBox('Load eMidi file', error.message);
+    }
   });
-
-
-  ipcMain.on('stateStatusUpdate', (evt, { currentStateIsSaved }) => {
-    stateIsSaved = currentStateIsSaved;
-  });
-
 
   const menuBuilder = new MenuBuilder(mainWindow);
   menuBuilder.buildMenu();
 
   // Remove this if your app does not use auto updates
   // eslint-disable-next-line
-  new AppUpdater();
+  if (app.isPackaged && !smokeTest) new AppUpdater();
 };
 
 /**

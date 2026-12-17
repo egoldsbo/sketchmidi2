@@ -161,7 +161,8 @@ export const loadTracks = ({ state: editorState, filePath }) => ({
   filePath,
 });
 
-export const saveTracks = () => ({
+export const saveTracks = (filePath: string) => ({
+  filePath,
   type: SAVE_TRACKS,
 });
 

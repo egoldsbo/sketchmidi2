@@ -8,45 +8,40 @@
     "type": "git",
     "url": "https://github.com/egoldsbo/sketchmidi2.git"
   },
-
   "scripts": {
     "build": "concurrently \"yarn build-main\" \"yarn build-renderer\"",
-    "build-dll": "cross-env NODE_ENV=development webpack --config ./configs/webpack.config.renderer.dev.dll.babel.js --color",
-    "build-e2e": "cross-env E2E_BUILD=true yarn build",
-    "build-main": "cross-env NODE_ENV=production webpack --config ./configs/webpack.config.main.prod.babel.js --color",
-    "build-renderer": "cross-env NODE_ENV=production webpack --config ./configs/webpack.config.renderer.prod.babel.js --color",
+    "build-dll": "cross-env NODE_ENV=development DISABLE_V8_COMPILE_CACHE=1 webpack --config ./configs/webpack.config.renderer.dev.dll.babel.js --color",
+    "build-main": "cross-env NODE_ENV=production DISABLE_V8_COMPILE_CACHE=1 webpack --config ./configs/webpack.config.main.prod.babel.js --color",
+    "build-renderer": "cross-env NODE_ENV=production DISABLE_V8_COMPILE_CACHE=1 webpack --config ./configs/webpack.config.renderer.prod.babel.js --color",
     "lib": "cd ../components/ && yarn build && cd - && cp -TR ../components/lib app/lib/",
     "lib2": "cp -TR ../components/src app/lib/",
     "dev": "cross-env START_HOT=1 node -r @babel/register ./internals/scripts/CheckPortInUse.js && cross-env START_HOT=1 yarn start-renderer-dev",
     "prod": "cross-env DEBUG_PROD=true yarn build && cross-env DEBUG_PROD=true yarn start",
-    "electron-rebuild": "electron-rebuild --parallel --force --types prod,dev,optional --module-dir app",
     "lint": "cross-env NODE_ENV=development eslint . --cache --ext .js,.jsx,.ts,.tsx",
     "lint-fix": "yarn --silent lint --fix; exit 0",
     "lint-styles": "stylelint --ignore-path .eslintignore '**/*.*(css|scss)' --syntax scss",
     "lint-styles-fix": "yarn --silent lint-styles --fix; exit 0",
     "package": "yarn build && electron-builder build --publish never",
     "package-all": "yarn build && electron-builder build -mwl",
-    "package-ci": "yarn postinstall && yarn build && electron-builder --publish always",
-    "package-mac": "yarn build && electron-builder build --mac",
+    "package-ci": "yarn package-win",
+    "package-mac": "yarn build && electron-builder build --mac dmg --publish never",
     "package-linux": "yarn build && electron-builder build --linux",
-    "package-win": "yarn build && electron-builder build --win --x64",
-    "postinstall": "node -r @babel/register internals/scripts/CheckNativeDep.js && electron-builder install-app-deps && yarn build-dll && opencollective-postinstall",
+    "package-win": "yarn build && electron-builder build --win --x64 --publish never",
+    "postinstall": "yarn --cwd app install --frozen-lockfile",
     "postlint-fix": "prettier --ignore-path .eslintignore --single-quote --write '**/*.{js,jsx,json,html,css,less,scss,yml}'",
     "postlint-styles-fix": "prettier --ignore-path .eslintignore --single-quote --write '**/*.{css,scss}'",
-    "preinstall": "node ./internals/scripts/CheckYarn.js",
     "prestart": "yarn build",
     "start": "cross-env NODE_ENV=production electron ./app/main.prod.js",
     "start-main-debug": "yarn start-main-dev --inspect=5858 --remote-debugging-port=9223",
     "start-main-dev": "cross-env START_HOT=1 NODE_ENV=development electron -r ./internals/scripts/BabelRegister ./app/main.dev.ts",
-    "start-renderer-dev": "cross-env NODE_ENV=development webpack serve --config configs/webpack.config.renderer.dev.babel.js",
-    "test": "cross-env BABEL_DISABLE_CACHE=1 jest",
-    "test-all": "yarn lint && yarn tsc && yarn build && yarn test",
-    "test-e2e": "node -r @babel/register ./internals/scripts/CheckBuildsExist.js && cross-env NODE_ENV=test testcafe electron:./app ./test/e2e/HomePage.e2e.ts",
-    "test-e2e-live": "node -r @babel/register ./internals/scripts/CheckBuildsExist.js && cross-env NODE_ENV=test testcafe --live electron:./app ./test/e2e/HomePage.e2e.ts",
+    "start-renderer-dev": "cross-env NODE_ENV=development DISABLE_V8_COMPILE_CACHE=1 webpack serve --config configs/webpack.config.renderer.dev.babel.js",
+    "test": "node --test test/*.test.cjs",
+    "test-all": "yarn test && yarn build && yarn test-e2e",
+    "test-e2e": "node test/smoke.cjs && yarn test-editor",
+    "test-editor": "electron test/editor.cjs",
     "test-watch": "yarn test --watch",
     "storybook": "start-storybook -p 6006",
-    "build-storybook": "build-storybook",
-    "devtools": "react-devtools"
+    "build-storybook": "build-storybook"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
@@ -71,7 +66,6 @@
     },
     "productName": "SketchMIDI",
     "appId": "dev.lotuz.SketchMIDI",
-
     "files": [
       "dist/",
       "node_modules/",
@@ -98,9 +92,7 @@
       "target": [
         "nsis"
       ]
-
     },
-
     "nsis": {
       "artifactName": "${productName}.Setup.${version}.${ext}"
     },
@@ -115,7 +107,11 @@
     "directories": {
       "buildResources": "resources",
       "output": "releases"
-    }
+    },
+    "npmRebuild": false,
+    "asarUnpack": [
+      "**/*.node"
+    ]
   },
   "author": {
     "name": "Lotuz",
@@ -123,29 +119,7 @@
     "url": "https://lotuz.dev"
   },
   "license": "not licenced",
-  "jest": {
-    "testURL": "http://localhost/",
-    "moduleNameMapper": {
-      "\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$": "<rootDir>/internals/mocks/fileMock.js",
-      "\\.(css|less|sass|scss)$": "identity-obj-proxy"
-    },
-    "moduleFileExtensions": [
-      "js",
-      "jsx",
-      "ts",
-      "tsx",
-      "json"
-    ],
-    "moduleDirectories": [
-      "node_modules",
-      "app/node_modules"
-    ],
-    "setupFiles": [
-      "./internals/scripts/CheckBuildsExist.js"
-    ]
-  },
   "devDependencies": {
-    "@amilajack/testcafe-browser-provider-electron": "^0.0.15-alpha.1",
     "@babel/core": "^7.14.3",
     "@babel/plugin-proposal-class-properties": "^7.13.0",
     "@babel/plugin-proposal-decorators": "^7.14.2",
@@ -174,10 +148,7 @@
     "@storybook/addon-essentials": "^6.2.9",
     "@storybook/addon-links": "^6.2.9",
     "@storybook/react": "^6.2.9",
-    "@types/enzyme": "^3.10.5",
-    "@types/enzyme-adapter-react-16": "^1.0.6",
     "@types/history": "^4.7.6",
-    "@types/jest": "^26.0.23",
     "@types/node": "14.14.10",
     "@types/react": "^17.0.8",
     "@types/react-dom": "^17.0.5",
@@ -191,8 +162,7 @@
     "@typescript-eslint/eslint-plugin": "^4.25.0",
     "@typescript-eslint/parser": "^4.25.0",
     "babel-eslint": "^10.1.0",
-    "babel-jest": "^26.1.0",
-    "babel-loader": "^8.1.0",
+    "babel-loader": "9.2.1",
     "babel-plugin-dev-expression": "^0.2.2",
     "babel-plugin-transform-react-remove-prop-types": "^0.4.24",
     "browserslist-config-erb": "^0.0.1",
@@ -202,36 +172,27 @@
     "cross-env": "^7.0.0",
     "css-loader": "^5.2.6",
     "detect-port": "^1.3.0",
-    "electron": "11.0.3",
-    "electron-builder": "^22.10.5",
-    "electron-devtools-installer": "git+https://github.com/MarshallOfSound/electron-devtools-installer.git",
+    "electron": "42.11.18",
+    "electron-builder": "26.18.0",
+    "electron-devtools-installer": "3.2.0",
     "electron-react-devtools": "^0.5.3",
-    "electron-rebuild": "^2.3.5",
-    "enzyme": "^3.11.0",
-    "enzyme-adapter-react-16": "^1.15.6",
-    "enzyme-to-json": "^3.6.2",
     "eslint": "^7.27.0",
     "eslint-config-airbnb": "^18.2.0",
     "eslint-config-airbnb-typescript": "^12.3.1",
     "eslint-config-erb": "^2.0.0",
     "eslint-config-prettier": "^6.11.0",
-    "eslint-import-resolver-webpack": "^0.13.1",
+    "eslint-import-resolver-webpack": "0.13.10",
     "eslint-plugin-compat": "^3.8.0",
     "eslint-plugin-import": "^2.23.3",
-    "eslint-plugin-jest": "^24.3.6",
     "eslint-plugin-jsx-a11y": "6.4.1",
     "eslint-plugin-prettier": "^3.4.0",
     "eslint-plugin-promise": "^4.3.1",
     "eslint-plugin-react": "^7.23.2",
     "eslint-plugin-react-hooks": "^4.0.5",
-    "eslint-plugin-testcafe": "^0.2.1",
     "file-loader": "^6.0.0",
-    "husky": "^4.3.8",
     "identity-obj-proxy": "^3.0.0",
-    "jest": "^26.1.0",
     "lint-staged": "^10.5.4",
     "mini-css-extract-plugin": "^1.6.0",
-    "opencollective-postinstall": "^2.0.3",
     "optimize-css-assets-webpack-plugin": "^5.0.6",
     "prettier": "^2.3.0",
     "react-devtools-electron": "^4.7.0",
@@ -244,15 +205,12 @@
     "stylelint-config-prettier": "^8.0.1",
     "stylelint-config-standard": "^20.0.0",
     "terser-webpack-plugin": "^5.1.2",
-    "testcafe": "^1.14.2",
-    "testcafe-browser-provider-electron": "^0.0.15-alpha.1",
-    "testcafe-react-selectors": "^4.1.5",
     "typescript": "^4.3.2",
     "typings-for-css-modules-loader": "^1.7.0",
     "url-loader": "^4.1.0",
-    "webpack": "^5.38.1",
+    "webpack": "5.105.4",
     "webpack-bundle-analyzer": "^4.4.2",
-    "webpack-cli": "^4.7.0",
+    "webpack-cli": "4.10.0",
     "webpack-dev-server": "^3.11.2",
     "webpack-merge": "^5.7.3"
   },
@@ -270,7 +228,6 @@
     "@reduxjs/toolkit": "^1.5.1",
     "@storybook/addon-knobs": "^6.2.9",
     "connected-react-router": "^6.9.1",
-    "easymidi": "^3.0.1",
     "electron-debug": "^3.2.0",
     "electron-log": "^4.3.5",
     "electron-updater": "^4.3.9",
@@ -278,7 +235,6 @@
     "history": "5.0.0",
     "mousetrap": "^1.6.5",
     "react": "^17.0.2",
-    "react-devtools": "^4.13.5",
     "react-dnd": "^11.1.3",
     "react-dnd-html5-backend": "^11.1.3",
     "react-dom": "^17.0.2",
@@ -291,11 +247,6 @@
     "source-map-support": "^0.5.19",
     "svg-react-loader": "^0.4.6",
     "tone": "^14.7.77"
-  },
-  "devEngines": {
-    "node": ">=7.x",
-    "npm": ">=4.x",
-    "yarn": ">=0.21.3"
   },
   "browserslist": [
     "last 1 electron version"
@@ -326,5 +277,10 @@
     "extends": [
       "bliss"
     ]
+  },
+  "packageManager": "yarn@1.22.22",
+  "engines": {
+    "node": ">=22.14",
+    "yarn": "1.22.22"
   }
 }

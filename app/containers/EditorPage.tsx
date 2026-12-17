@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import styled from '@emotion/styled';
 import { ipcRenderer } from 'electron';
 import { useSelector, useDispatch, useStore } from 'react-redux';
+import { editorUpdate } from '../utils/editorSync';
 import Mousetrap from 'mousetrap';
 
 
@@ -34,7 +35,6 @@ import {
   changeKey,
   changeMode,
   changeOctave,
-  changePlayingNotes,
   changeRows,
   changePlayingMode,
   changeScaleType,
@@ -60,15 +60,6 @@ import {
 } from '../redux/actions';
 
 import { cloneMatrix } from '../redux/reducers/tracks';
-
-function debounce(func, wait) {
-  let timeout;
-  return function(...args) {
-    const context = this;
-    clearTimeout(timeout);
-    timeout = setTimeout(() => func.apply(context, args), wait);
-  };
-}
 
 const MAX_TABS = 16;
 
@@ -119,8 +110,7 @@ export default function EditorPage() {
   const [notesToCopy, setNotesToCopy] = useState(false);
   const [copyType, setCopyType] = useState('section');
 
-  const fullState = useSelector((state) => state);
-  const stateToSave = fullState.editor;
+  const stateToSave = useSelector((state: any) => state.editor);
 
   const {
     tempo,
@@ -132,7 +122,6 @@ export default function EditorPage() {
     activeTrack: selectedTab,
     currentPattern,
     tracks,
-    changesWereSaved: currentStateIsSaved,
     transpositions: allTranspositions,
   } = stateToSave;
 
@@ -147,26 +136,21 @@ export default function EditorPage() {
 
 
   const setOctave = (newOctave) => {
-    ipcRenderer.send('midihang', { trackz:currentTrack});
     if (typeof newOctave === 'string') {
       newOctave = parseInt(newOctave, 10);
 
     }
 
-    notesHaveChanged(false);
     dispatch(changeOctave(newOctave));
   };
 
   const setChannel = (newChannel) => {
-    ipcRenderer.send('midihang', { trackz:currentTrack});
-    notesHaveChanged(false);
 
     dispatch(changeChannel(newChannel));
   };
 
   const mode = tracks[selectedTab].mode;
   const setMode = (newMode) => {
-    ipcRenderer.send('midihang', { trackz:currentTrack});
 
    const shouldChangeMode = ipcRenderer.sendSync('changeMode', {
       mode,
@@ -174,7 +158,6 @@ export default function EditorPage() {
     });
 
     if (shouldChangeMode) {
-      notesHaveChanged(false);
       dispatch(changeMode(newMode));
     }
   };
@@ -183,9 +166,9 @@ export default function EditorPage() {
 
   const [subDivisions, setSubDivisions] = useState(4);
 
+  const dragStart = React.useRef<{ x: number; y: number } | null>(null);
   const [temporaryNotes, setTemporaryNotes] = useState(false);
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [lastUpdatedCell, setLastUpdatedCell] = useState(false);
+  const previewFrame = React.useRef(0);
 
   const currentNotes =
     currentTrack.patterns[currentPattern][
@@ -199,54 +182,26 @@ export default function EditorPage() {
     });
 
     if (shouldChangeMode) {
-      notesHaveChanged(false);
       dispatch(changeRows(+newRows));
     }
   };
 
 
-  const currentMatrix = isUpdating ? temporaryNotes : currentNotes;
-  // const currentMatrix =  currentNotes;
-//irshad
-  const notesHaveChanged = (turnOn, event? = 'midi_change', extra?) => {
-    let col = lastPlayedCol;
-    tracks.forEach((track, t) => {
-      let notes;
-      if (track.playingMode === PLAYING_MODE.PATTERN) {
-        notes = [
-          ...track.patterns[currentPattern][0].notes,
-          ...track.patterns[currentPattern][1].notes,
-          ...track.patterns[currentPattern][2].notes,
-          ...track.patterns[currentPattern][3].notes,
-        ];
-      } else {
-        notes =
-          track.patterns[currentPattern][track.currentSection].notes;
-      }
-      const noteCol =
-        track.playingMode === PLAYING_MODE.PATTERN ? col : col % 16;
-
-      // console.log(noteCol - 1 >= 0 ? noteCol - 1 : notes.length - 1, col);
-
-      if (!track.isMuted || !turnOn) {
-        ipcRenderer.send(event, {
-          beatScale,
-          playingMode: track.mode,
-          previousNotes:
-            notes[noteCol - 1 >= 0 ? noteCol - 1 : notes.length - 1],
-          notes: notes[noteCol],
-          column: noteCol,
-          realCol: col,
-          octave: track.octave,
-          channel: track.channel,
-          transpositions,
-          key: masterKey,
-          scaleType: masterScaleType,
-          extra,
-        });
-      }
-    });
-  };
+  const currentMatrix = temporaryNotes || currentNotes;
+  // Publish edits directly from Redux so play/stop cannot overtake an edit.
+  const replaceSong = React.useRef(false);
+  useEffect(() => {
+    let previous;
+    const sync = () => {
+      const editor = store.getState().editor;
+      if (previous === editor) return;
+      ipcRenderer.send('state', editorUpdate(replaceSong.current ? null : previous, editor));
+      previous = editor;
+      replaceSong.current = false;
+    };
+    sync();
+    return store.subscribe(sync);
+  }, [store]);
 
   const saveTracksToFile = () => {
     ipcRenderer.send('saveTracksToFile', {
@@ -255,7 +210,6 @@ export default function EditorPage() {
   };
 
   const onChangeBeatScale = (i: number) => (beat: string) => {
-    notesHaveChanged(false);
     dispatch(changeBeatScale(i, parseInt(beat, 10)));
   };
 
@@ -264,16 +218,11 @@ export default function EditorPage() {
       filePath,
     });
 
-    dispatch(loadTracks(tracksFromFile));
+    if (tracksFromFile) {
+      replaceSong.current = true;
+      dispatch(loadTracks(tracksFromFile));
+    }
   };
-  const toggleMidiClock = () => {
-    ipcRenderer.send('toggleMidiClock');
-  };
-  useEffect(() => {
-    ipcRenderer.send('state', { fullState });
-  }, [fullState]);
-
-  //irshad
   const tick = (evt: any, { col }: any) => {
     setLastPlayedCol(col);
   };
@@ -288,7 +237,6 @@ export default function EditorPage() {
     }
 
     dispatch(changeTempo(t));
-    ipcRenderer.send('tempoChange', { tempo:t});
 
   };
 
@@ -302,17 +250,12 @@ export default function EditorPage() {
     }
 
     dispatch(changeSwing(swing / 100));
-    ipcRenderer.send('swingChange', { swing: swing / 100 });
   };
 
   const toggleIsPlaying = () => {
     setIsPlaying((isPlaying) => {
       if (isPlaying) {
-        ipcRenderer.send('panic', tracks);
         ipcRenderer.send('stop');
-        tracks.forEach((track, t) => {
-          ipcRenderer.send('midihang', { trackz:track});
-        });
       } else {
         setLastPlayedCol(0);
         ipcRenderer.send('play');
@@ -327,19 +270,18 @@ export default function EditorPage() {
     setNotesToCopy(currentTrack.patterns[currentPattern]);
     setCopyType('pattern');
     setIsPasting(true);
-  }, [currentTrack]);
+  }, [currentTrack, currentPattern]);
 
   const onCopyShortcut = useCallback(() => {
     setSectionToCopy(currentTrack.currentSection);
     setNotesToCopy(currentTrack.patterns[currentPattern]);
     setCopyType('section');
     setIsPasting(true);
-  }, [currentTrack]);
+  }, [currentTrack, currentPattern]);
 
   const onPasteShortcut = useCallback(() => {
-    ipcRenderer.send('midihang', {trackz:currentTrack});
-    notesHaveChanged(false);
 
+    if (!notesToCopy) return;
     if (copyType === 'pattern') {
       dispatch(overwriteTrackPattern(notesToCopy, currentPattern));
     } else {
@@ -352,15 +294,13 @@ export default function EditorPage() {
     }
 
     setIsPasting(false);
-  }, [sectionToCopy, currentTrack]);
+  }, [sectionToCopy, currentTrack, currentPattern, notesToCopy, copyType]);
 
   const onShiftDelShortcut = useCallback(() => {
-    notesHaveChanged(false);
     clearSection();
   }, []);
 
   const onDelShortcut = useCallback(() => {
-    notesHaveChanged(false);
     clearSectionMeasure();
   }, []);
 
@@ -408,29 +348,20 @@ export default function EditorPage() {
     Mousetrap.bind('mod+0', () => selectTab(9));
 
     return () => {};
-  }, [sectionToCopy, currentTrack]);
+  }, [onCopyShortcut, onCopyPatternShortcut, onPasteShortcut]);
 
   useEffect(() => {
-    ipcRenderer.send('stateStatusUpdate', {
-      currentStateIsSaved,
-    });
-  }, [currentStateIsSaved]);
-
-  useEffect(() => {
-    ipcRenderer.on('fileSaved', ({ filePath }) => {
-      dispatch(saveTracks(filePath));
-    });
-    ipcRenderer.on('savePlayingNotes',(evt,{trackName, playingnotes})=>{
-      console.log("Playing Notes " + playingnotes)
-      dispatch(changePlayingNotes(trackName, playingnotes));
-    })
-
-
+    const saved = (_event, { filePath }) => dispatch(saveTracks(filePath));
+    ipcRenderer.on('fileSaved', saved);
     ipcRenderer.on('tick', tick);
-  }, []);
+    return () => {
+      ipcRenderer.removeListener('fileSaved', saved);
+      ipcRenderer.removeListener('tick', tick);
+    };
+  }, [dispatch]);
 
   const sendPanicSignal = () => {
-    ipcRenderer.send('panic', tracks);
+    ipcRenderer.send('panic');
   };
 
   const selectTab = useCallback((i: React.SetStateAction<number>) => {
@@ -440,9 +371,7 @@ export default function EditorPage() {
   }, [numberOfTabs]);
 
   const setTabMute = useCallback((i: React.SetStateAction<number>) => {
-    ipcRenderer.send('midihang', { trackz:tracks[i]});
     if(i < numberOfTabs) {
-      notesHaveChanged(false);
 
       dispatch(muteTrack(i));
     }
@@ -456,7 +385,6 @@ export default function EditorPage() {
   );
 
   const removeTab = useCallback((i: React.SetStateAction<number>) => {
-    notesHaveChanged(false);
     dispatch(removeTrack(i));
   }, []);
 
@@ -466,45 +394,38 @@ export default function EditorPage() {
 
   const onConfigOpen = () => setIsConfigOpen(!isConfigOpen);
   const onHelpOpen = () => setIsHelpOpen(!isHelpOpen);
-//irshad
-const handleMouseLeave = (event) => {
- if(event.clientX<0||event.clientY<0||event.clientX>window.innerWidth||event.clientY>window.innerHeight){
-    setIsUpdating(false);
-    setLastUpdatedCell(false);
- }
-};
-useEffect(() => {
-  window.addEventListener('mouseup', handleMouseLeave);
-  return () => {
-      window.removeEventListener('mouseup', handleMouseLeave);
+
+  useEffect(() => {
+    // Releasing outside the grid cancels the temporary edit.
+    const cancelDrag = () => {
+      if (!dragStart.current) return;
+      dragStart.current = null;
+      cancelAnimationFrame(previewFrame.current);
+      setTemporaryNotes(false);
+    };
+    window.addEventListener('pointerup', cancelDrag);
+    window.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('blur', cancelDrag);
+    return () => {
+      cancelAnimationFrame(previewFrame.current);
+      window.removeEventListener('pointerup', cancelDrag);
+      window.removeEventListener('pointercancel', cancelDrag);
+      window.removeEventListener('blur', cancelDrag);
+    };
+  }, []);
+
+  const startUpdating = ({ x, y }) => {
+    dragStart.current = { x, y };
+    onUpdating({ x, y });
   };
-}, []);
 
-  const startUpdating = useCallback(
-
-
-    ({ x, y, event }) => {
-      // console.log(x, y);
-      let notes = cloneMatrix(currentNotes);
-      notes[x][y] = 1 + 6;
-      setTemporaryNotes(notes);
-      setIsUpdating({ x: event.clientX, cell: { x, y } });
-      setLastUpdatedCell({ x, y });
-    },
-    [isUpdating, lastUpdatedCell, temporaryNotes, currentNotes]
-  );
-
-
-
-  const onUpdatingLogic= useCallback(
-    ({ x, y, event }) => {
-      //ipcRenderer.send('poster', {post:"ping"});
-      setLastUpdatedCell({ x, y });
-      if (!isUpdating) return;
-
-      let notes = cloneMatrix(currentNotes);
-      let startX = isUpdating.cell.x;
-
+  // Coalesce visual feedback only. Pointer-up always commits its own cell.
+  const onUpdating = ({ x, y }) => {
+    if (!dragStart.current) return;
+    const startX = dragStart.current.x;
+    cancelAnimationFrame(previewFrame.current);
+    previewFrame.current = requestAnimationFrame(() => {
+      const notes = cloneMatrix(currentNotes);
       if (x < startX) {
         for (let i = x; i <= startX; i++) {
           notes[i][y] = 0;
@@ -524,56 +445,29 @@ useEffect(() => {
       }
 
       setTemporaryNotes(notes);
-    },
-    [isUpdating, lastUpdatedCell, temporaryNotes]
-  );
-
-  const onUpdating = debounce(onUpdatingLogic, 50);
-//irshad
-  const stopUpdating = ({ x, y}) => {
-    if (isUpdating && typeof x !== 'undefined' && typeof y !== 'undefined') {
-      const startCell = isUpdating.cell;
-      const startX = Math.min(startCell.x, lastUpdatedCell.x);
-      const finalX = Math.max(startCell.x, lastUpdatedCell.x);
-
-      dispatch(updateTrackNote(startCell, lastUpdatedCell));
-
-      // get new state to send to node
-      const newState = store.getState();
-      let currentTrack = newState.editor.tracks[selectedTab];
-      notesHaveChanged(false, 'note_draw', {
-        sx: startX,
-        ex: finalX,
-        y: lastUpdatedCell.y,
-        currentTrack,
-        currentPattern
-      });
-    }
-    setIsUpdating(false);
-    setLastUpdatedCell(false);
+    });
   };
 
-  const onSectionClick = useCallback((i: number) => (event: any) => {
-
-    if (currentTrack.playingMode === PLAYING_MODE.MEASURE) {
-      ipcRenderer.send('midihang', {trackz:currentTrack});
-      notesHaveChanged(false);
-
+  const stopUpdating = ({ x, y }) => {
+    const startCell = dragStart.current;
+    if (startCell && typeof x !== 'undefined' && typeof y !== 'undefined') {
+      // Pointer-up is authoritative even if the last move hasn't rendered.
+      dispatch(updateTrackNote(startCell, { x, y }));
     }
+    dragStart.current = null;
+    cancelAnimationFrame(previewFrame.current);
+    setTemporaryNotes(false);
+  };
 
+  const onSectionClick = useCallback((i: number) => () => {
     dispatch(updateSelectedSection(i));
-
-  }, [currentTrack.playingMode]);
+  }, [dispatch]);
 
   const clearSectionMeasure = () => {
-    ipcRenderer.send('midihang', {trackz:currentTrack});
-    notesHaveChanged(false);
     dispatch(clearSectionMeasureNotes());
   };
 
   const clearSection = () => {
-    ipcRenderer.send('midihang', {trackz:currentTrack});
-    notesHaveChanged(false);
     dispatch(clearSectionNotes());
   };
 
@@ -584,7 +478,6 @@ useEffect(() => {
       v = parseInt(v, 10);
     }
 
-    notesHaveChanged(false);
     dispatch(changeScaleType(v));
   };
 
@@ -594,9 +487,7 @@ useEffect(() => {
 
   const onSectionCopyPaste = (i: number) => (event: any) => {
     if (isPasting) {
-      ipcRenderer.send('midihang', {trackz:currentTrack});
       if (i !== sectionToCopy) {
-        notesHaveChanged(false);
         dispatch(overwriteTrackNotes(notesToCopy[sectionToCopy], i));
       } else {
         setIsPasting(false);
@@ -610,7 +501,6 @@ useEffect(() => {
   };
 
   const onMeasureDrop = (from: number, to: number) => {
-    ipcRenderer.send('midihang', {trackz:currentTrack});
 
     dispatch(
       overwriteTrackNotes(
@@ -621,8 +511,6 @@ useEffect(() => {
   };
 
   const setIsPattern = (pat) => {
-    ipcRenderer.send('midihang', { trackz:currentTrack});
-    notesHaveChanged(false);
     dispatch(
       changePlayingMode(
         !currentTrack.playingMode ? PLAYING_MODE.MEASURE : PLAYING_MODE.PATTERN
@@ -631,39 +519,26 @@ useEffect(() => {
   };
 
   const transposeSectionUp = (i) => {
-
-    for(var j=0;j<tracks.length;j++){
-      ipcRenderer.send('midihangtrans', {trackz: tracks[j] , transindex:i });
-      }
-
     if (transpositions[i] < 7) {
-     // notesHaveChanged(false);
       dispatch(updateTransposition(i, transpositions[i] + 1));
     }
   };
 
   const transposeSectionDown = (i) => {
-    for(var j=0;j<tracks.length;j++){
-    ipcRenderer.send('midihangtrans', {trackz: tracks[j] , transindex:i });
-    }
+
     if (transpositions[i] > -7) {
-     // notesHaveChanged(false);
       dispatch(updateTransposition(i, transpositions[i] - 1));
     }
   };
 
   const changePatternUp = () => {
-  ipcRenderer.send('midihang', {trackz:currentTrack});
     if (currentPattern < 3) {
-      notesHaveChanged(false);
       dispatch(updateSelectedPattern(currentPattern + 1));
     }
   };
 
   const changePatternDown = () => {
-    ipcRenderer.send('midihang', {trackz:currentTrack});
     if (currentPattern > 0) {
-      notesHaveChanged(false);
       dispatch(updateSelectedPattern(currentPattern - 1));
     }
   };
@@ -673,7 +548,6 @@ useEffect(() => {
       v = parseInt(v, 10);
     }
 
-    notesHaveChanged(false);
     dispatch(changeKey(v));
   };
 
@@ -728,8 +602,6 @@ useEffect(() => {
             subDivisions={subDivisions}
             startUpdating={startUpdating}
             stopUpdating={stopUpdating}
-            startCell={isUpdating && isUpdating.cell}
-            finalCell={lastUpdatedCell}
           />
           <HelpModal
             isOpen={isHelpOpen}
@@ -831,12 +703,9 @@ useEffect(() => {
           onCopyPaste={onSectionCopyPaste}
           onTransposeUp={transposeSectionUp}
           onTransposeDown={transposeSectionDown}
-          pattern={[
-            currentTrack.patterns[currentPattern][0].notes,
-            currentTrack.patterns[currentPattern][1].notes,
-            currentTrack.patterns[currentPattern][2].notes,
-            currentTrack.patterns[currentPattern][3].notes,
-          ]}
+          pattern={currentTrack.patterns[currentPattern].map((section, i) =>
+            i === currentTrack.currentSection ? currentMatrix : section.notes
+          )}
           highlighted={
             currentTrack.playingMode === PLAYING_MODE.PATTERN
               ? lastPlayedCol
