@@ -26,7 +26,7 @@ editor can still open. Restart after creating the port.
 ## Checks
 
 Run `yarn test-all` to run the unit tests, compile both production bundles
-and launch the editor in Electron. The smoke test suppresses the missing-port
+and launch the editor in Electron. The editor test uses simulated MIDI and file dialogs to check song saving, loading and chord playback. The smoke test suppresses the missing-port
 dialog and update check. It needs a desktop and does not verify hardware.
 To check routing, record a pattern in a DAW, confirm note-on and note-off,
 change tempo, toggle MIDI clock, and verify that Stop leaves no notes held.

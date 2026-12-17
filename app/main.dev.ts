@@ -9,7 +9,7 @@
  * `./app/main.prod.js` using webpack. This gives us some performance wins.
  */
 import path from 'path';
-import { app, session, BrowserWindow, ipcMain, dialog, netLog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, netLog } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
 import * as easymidi from 'easymidi';
@@ -43,7 +43,7 @@ export default class AppUpdater {
     log.transports.file.level = 'info';
     autoUpdater.logger = log;
 
-    autoUpdater.checkForUpdates();
+    autoUpdater.checkForUpdates().catch(error => log.error(error));
 
     autoUpdater.on('update-available', () => {
       dialog.showMessageBox({
@@ -115,9 +115,8 @@ app.whenReady().then(async () => {
     process.env.NODE_ENV === 'development' ||
     process.env.DEBUG_PROD === 'true'
   ) {
-    await session.defaultSession.loadExtension("/home/otho/.config/Electron/extensions/fmkadmapgofadopljbjfkapdkoienihi");
+    await installExtensions();
 
-    // installExtensions();
   }
 });
 
@@ -707,7 +706,7 @@ const createWindow = async () => {
 
   // Remove this if your app does not use auto updates
   // eslint-disable-next-line
-  if (!smokeTest) new AppUpdater();
+  if (app.isPackaged && !smokeTest) new AppUpdater();
 };
 
 /**

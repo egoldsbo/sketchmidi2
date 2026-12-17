@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "concurrently \"yarn build-main\" \"yarn build-renderer\"",
-    "build-dll": "cross-env NODE_ENV=development webpack --config ./configs/webpack.config.renderer.dev.dll.babel.js --color",
+    "build-dll": "cross-env NODE_ENV=development DISABLE_V8_COMPILE_CACHE=1 webpack --config ./configs/webpack.config.renderer.dev.dll.babel.js --color",
     "build-main": "cross-env NODE_ENV=production DISABLE_V8_COMPILE_CACHE=1 webpack --config ./configs/webpack.config.main.prod.babel.js --color",
     "build-renderer": "cross-env NODE_ENV=production DISABLE_V8_COMPILE_CACHE=1 webpack --config ./configs/webpack.config.renderer.prod.babel.js --color",
     "lib": "cd ../components/ && yarn build && cd - && cp -TR ../components/lib app/lib/",
@@ -34,10 +34,11 @@
     "start": "cross-env NODE_ENV=production electron ./app/main.prod.js",
     "start-main-debug": "yarn start-main-dev --inspect=5858 --remote-debugging-port=9223",
     "start-main-dev": "cross-env START_HOT=1 NODE_ENV=development electron -r ./internals/scripts/BabelRegister ./app/main.dev.ts",
-    "start-renderer-dev": "cross-env NODE_ENV=development webpack serve --config configs/webpack.config.renderer.dev.babel.js",
+    "start-renderer-dev": "cross-env NODE_ENV=development DISABLE_V8_COMPILE_CACHE=1 webpack serve --config configs/webpack.config.renderer.dev.babel.js",
     "test": "node --test test/*.test.cjs",
     "test-all": "yarn test && yarn build && yarn test-e2e",
-    "test-e2e": "node test/smoke.cjs",
+    "test-e2e": "node test/smoke.cjs && yarn test-editor",
+    "test-editor": "electron test/editor.cjs",
     "test-watch": "yarn test --watch",
     "storybook": "start-storybook -p 6006",
     "build-storybook": "build-storybook"

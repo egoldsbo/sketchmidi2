@@ -23,6 +23,7 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: yarn test
       - run: yarn package-win
+      - run: yarn test-editor
       - name: Install and launch SketchMIDI
         shell: pwsh
         run: |
